@@ -1044,7 +1044,8 @@ def main():
         "euid": os.geteuid() if hasattr(os, "geteuid") else None,
     }
 
-    hid = import_hid()
+    # --backend hidraw needs no binding: do not even import one.
+    hid = import_hid() if args.backend != "hidraw" else None
     report["environment"]["hid_module"] = describe_hid_module(hid)
     if hid is None and not os.path.isdir(HIDRAW_CLASS):
         print()

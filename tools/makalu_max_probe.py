@@ -16,6 +16,10 @@ restart. It goes through /dev/hidraw and never detaches a kernel driver, so
 the mouse keeps working while it runs and nothing needs a replug afterwards.
 It takes about half a minute.
 
+BaseCamp Linux 4.0 runs this same file from inside the app: the Makalu page
+and the bug report have a button for it. The app lets go of the mouse while
+it runs and adds the result to the bug report.
+
 ## What it is for
 
 BaseCamp Linux drives the Makalu Max with the commands of the Makalu 67, and
@@ -78,23 +82,36 @@ ALLOWED = {
 MEMORY_END = 4096          # the highest address the Windows library uses is 4031
 REGIONS_1 = ((0, 32), (128, 164), (256, 256 + 5 * 256), (3968, 4096))
 
-report = {
-    "probe_version": 1,
-    "device": "makalu_max",
-    "created": datetime.datetime.now().isoformat(timespec="seconds"),
-    "environment": {},
-    "usb": {},
-    "hidraw": [],
-    "channel": None,
-    "firmware": {},
-    "sensor": {},
-    "memory": {},
-    "notes": [],
-}
 
 
-def section(title):
-    print("\n%s\n%s" % (title, "-" * len(title)))
+def new_report():
+    """An empty result, filled in by run()."""
+    return {
+        "probe_version": 1,
+        "device": "makalu_max",
+        "created": datetime.datetime.now().isoformat(timespec="seconds"),
+        "environment": {},
+        "usb": {},
+        "hidraw": [],
+        "channel": None,
+        "firmware": {},
+        "sensor": {},
+        "memory": {},
+        "notes": [],
+    }
+
+
+class ProbeError(Exception):
+    """Why run() could not read the mouse. `code`: not_found, permission,
+    timeout."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def section(title, out=print):
+    out("\n%s\n%s" % (title, "-" * len(title)))
 
 
 def hexs(data):
@@ -279,6 +296,10 @@ class RefusedRequest(Exception):
     pass
 
 
+class ProbeTimeout(Exception):
+    """The deadline passed; raised before the next request, never in one."""
+
+
 def check_allowed(payload):
     """The one gate every request passes. Raises for anything not a read."""
     if len(payload) < 2:
@@ -294,9 +315,11 @@ def check_allowed(payload):
 class Channel:
     """Feature report 0 on one hidraw node: set a request, get the answer."""
 
-    def __init__(self, node, size):
+    def __init__(self, node, size, notes=None, deadline=None):
         self.node = node
         self.size = size                         # payload bytes, id byte excluded
+        self.notes = [] if notes is None else notes
+        self.deadline = deadline                 # time.monotonic() value, or None
         self.fd = os.open(node, os.O_RDWR)
         self.sent = 0
 
@@ -311,12 +334,14 @@ class Channel:
         answer as the Windows library sees it: byte 0 the report id (0),
         then the payload. None when the mouse does not answer."""
         check_allowed(payload)
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise ProbeTimeout("the probe took too long")
         out = bytearray(1 + self.size)
         out[1:1 + len(payload)] = payload[:self.size]
         try:
             fcntl.ioctl(self.fd, HIDIOCSFEATURE(len(out)), bytes(out))
         except OSError as exc:
-            report["notes"].append("set feature %s: %s" % (hexs(payload[:4]), exc))
+            self.notes.append("set feature %s: %s" % (hexs(payload[:4]), exc))
             return None
         self.sent += 1
         time.sleep(settle)
@@ -324,7 +349,7 @@ class Channel:
         try:
             fcntl.ioctl(self.fd, HIDIOCGFEATURE(len(buf)), buf, True)
         except OSError as exc:
-            report["notes"].append("get feature after %s: %s" % (hexs(payload[:4]), exc))
+            self.notes.append("get feature after %s: %s" % (hexs(payload[:4]), exc))
             return None
         return bytes(buf)
 
@@ -393,7 +418,8 @@ def asks_firmware(bcd):
 
 def dump_memory(ch, progress=True):
     """The settings memory, four bytes at a time; one at a time where the
-    mouse does not answer the four byte read."""
+    mouse does not answer the four byte read. `progress`: True prints the
+    percentage, a function gets it (0..100), False is quiet."""
     memory = {}
     missing = []
     for address in range(0, MEMORY_END, 4):
@@ -406,14 +432,19 @@ def dump_memory(ch, progress=True):
             for i, b in enumerate(data):
                 memory[address + i] = b
         if progress and address % 256 == 0:
-            print("\r  reading settings memory %3d%%" % (address * 100 // MEMORY_END),
-                  end="", flush=True)
-    if progress:
+            if callable(progress):
+                progress(address * 100 // MEMORY_END)
+            else:
+                print("\r  reading settings memory %3d%%" % (address * 100 // MEMORY_END),
+                      end="", flush=True)
+    if callable(progress):
+        progress(100)
+    elif progress:
         print("\r  reading settings memory 100%")
     if not memory or len(missing) * 4 >= MEMORY_END // 2:
         # The four byte read is not what this firmware answers: the regions
         # the Windows library reads, one byte each.
-        report["notes"].append("four byte reads unanswered, read byte by byte")
+        ch.notes.append("four byte reads unanswered, read byte by byte")
         for start, end in REGIONS_1:
             for address in range(start, end):
                 value = read1(ch, address)
@@ -433,6 +464,126 @@ def memory_lines(memory):
     return lines
 
 
+def run(vid=VID, pid=PID, dry_run=False, say=None, progress=None, root=None,
+        deadline=None):
+    """Read the mouse and return the report (a dict, see new_report()).
+
+    say(text) gets the lines the script prints (None: quiet). progress(stage,
+    pct) is told where it is: stage "mouse", "firmware", "memory" (pct
+    0..100) and "done". root is the sysfs hidraw class directory (tests).
+    deadline is a time.monotonic() value: past it the next request is not
+    sent and ProbeError("timeout") is raised. Raises ProbeError for no mouse
+    (not_found) and no access (permission). The hidraw node is closed in
+    every case.
+    """
+    out = say or (lambda _text: None)
+    step = progress or (lambda _stage, _pct: None)
+    report = new_report()
+    report["environment"] = {
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "vid": "0x%04X" % vid,
+        "pid": "0x%04X" % pid,
+        "euid": os.geteuid(),
+        "dry_run": dry_run,
+    }
+    step("mouse", 0)
+    entries = hidraw_entries(vid, pid, root)
+    if not entries:
+        raise ProbeError("not_found", "no Makalu Max found (VID 0x%04X PID 0x%04X)" % (vid, pid))
+    report["usb"] = usb_facts(entries[0]["usb_dir"])
+    bcd = int(report["usb"].get("bcdDevice") or "0", 16)
+    out("  %s, device version %04x" % (report["usb"].get("product") or "?", bcd))
+    for entry in entries:
+        feats = ", ".join("id %d: %d bytes" % (rid, size)
+                          for rid, size in sorted(entry["reports"]["feature"].items()))
+        out("  interface %-2s %-14s feature reports: %s"
+            % (entry["interface_number"], entry["node"], feats or "none"))
+    report["hidraw"] = [{k: v for k, v in e.items() if k != "usb_dir"} for e in entries]
+
+    candidates = channel_candidates(entries)
+    if not candidates:
+        out("\n  none of its interfaces has the feature report the Windows")
+        out("  software talks to, so nothing is sent. Please attach the file")
+        out("  anyway: the descriptors in it are what is needed next.")
+        report["notes"].append("no unnumbered feature report")
+    if dry_run:
+        if candidates:
+            out("\n  would talk to %s (%d bytes); --dry-run, nothing sent"
+                % (candidates[0][0]["node"], candidates[0][1]))
+        candidates = []
+
+    ch = None
+    try:
+        for entry, size in candidates:
+            try:
+                trial = Channel(entry["node"], size, report["notes"], deadline)
+            except PermissionError:
+                raise ProbeError("permission", "no permission for %s" % entry["node"]) from None
+            except OSError as exc:
+                report["notes"].append("open %s: %s" % (entry["node"], exc))
+                continue
+            try:
+                answered = read4(trial, 0, tries=3) is not None \
+                    or read1(trial, 0, tries=3) is not None
+            except BaseException:
+                trial.close()
+                raise
+            if answered:
+                ch = trial
+                report["channel"] = {"node": entry["node"], "payload_bytes": size,
+                                     "interface_number": entry["interface_number"]}
+                break
+            trial.close()
+            report["notes"].append("no answer on %s" % entry["node"])
+
+        if candidates and ch is None:
+            out("\n  the mouse did not answer the memory read on any interface.")
+            out("  Please attach the file anyway, the descriptors are in it.")
+
+        if ch is not None:
+            out("\n  talking to %s" % ch.node)
+            step("firmware", 0)
+            section("Firmware and sensor", out)
+            if asks_firmware(bcd):
+                for label, which in (("main", 0x00), ("receiver", 0x02)):
+                    ver, raw = firmware_version(ch, which)
+                    report["firmware"][label] = {"version": ver, "reply": raw}
+                    out("  firmware %-9s %s" % (label, ver if ver is not None else "(no answer)"))
+            else:
+                out("  firmware: not asked; Windows does not ask this device version")
+            for register in (0, 1):
+                value, raw = read_sensor(ch, register)
+                report["sensor"]["reg%d" % register] = {"value": value, "reply": raw}
+                out("  sensor register %d  %s" % (register,
+                    "0x%02X" % value if value is not None else "(no answer)"))
+
+            section("Settings memory", out)
+            if progress:
+                shown = lambda pct: step("memory", pct)   # noqa: E731
+            else:
+                shown = say is print
+            memory = dump_memory(ch, shown)
+            report["memory"] = {"bytes_read": len(memory),
+                                "hex": memory_lines(memory)}
+            if 16 in memory:
+                out("  active profile %d of %d" % (memory[16] >> 4, memory[16] & 0x0F))
+            out("  %d of %d bytes read, %d requests sent"
+                % (len(memory), MEMORY_END, ch.sent))
+    except ProbeTimeout as exc:
+        raise ProbeError("timeout", str(exc)) from None
+    finally:
+        if ch is not None:
+            ch.close()
+    step("done", 100)
+    return report
+
+
+def report_text(report):
+    """The report as the file holds it."""
+    return json.dumps(report, indent=1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     parser.add_argument("--vid", type=lambda v: int(v, 0), default=VID)
@@ -444,98 +595,24 @@ def main():
     args = parser.parse_args()
 
     print("Mountain Makalu Max probe for BaseCamp-Linux.")
-    report["environment"] = {
-        "python": platform.python_version(),
-        "platform": platform.platform(),
-        "vid": "0x%04X" % args.vid,
-        "pid": "0x%04X" % args.pid,
-        "euid": os.geteuid(),
-        "dry_run": args.dry_run,
-    }
-
     section("Mouse")
-    entries = hidraw_entries(args.vid, args.pid)
-    if not entries:
-        print("  no Makalu Max found (VID 0x%04X PID 0x%04X)." % (args.vid, args.pid))
-        print("  Plug it in with its cable and try again.")
+    try:
+        report = run(args.vid, args.pid, args.dry_run, say=print)
+    except ProbeError as exc:
+        if exc.code == "not_found":
+            print("  %s." % exc)
+            print("  Plug it in with its cable and try again.")
+        elif exc.code == "permission":
+            print("\n  %s. Run it once as: sudo python3 %s"
+                  % (exc, os.path.basename(sys.argv[0])))
+        else:
+            print("\n  %s" % exc)
         return 1
-    report["usb"] = usb_facts(entries[0]["usb_dir"])
-    bcd = int(report["usb"].get("bcdDevice") or "0", 16)
-    print("  %s, device version %04x" % (report["usb"].get("product") or "?", bcd))
-    for entry in entries:
-        feats = ", ".join("id %d: %d bytes" % (rid, size)
-                          for rid, size in sorted(entry["reports"]["feature"].items()))
-        print("  interface %-2s %-14s feature reports: %s"
-              % (entry["interface_number"], entry["node"], feats or "none"))
-    report["hidraw"] = [{k: v for k, v in e.items() if k != "usb_dir"} for e in entries]
-
-    candidates = channel_candidates(entries)
-    if not candidates:
-        print("\n  none of its interfaces has the feature report the Windows")
-        print("  software talks to, so nothing is sent. Please attach the file")
-        print("  anyway: the descriptors in it are what is needed next.")
-        report["notes"].append("no unnumbered feature report")
-    if args.dry_run:
-        if candidates:
-            print("\n  would talk to %s (%d bytes); --dry-run, nothing sent"
-                  % (candidates[0][0]["node"], candidates[0][1]))
-        candidates = []
-
-    ch = None
-    for entry, size in candidates:
-        try:
-            trial = Channel(entry["node"], size)
-        except PermissionError:
-            print("\n  no permission for %s. Run it once as: sudo python3 %s"
-                  % (entry["node"], os.path.basename(sys.argv[0])))
-            return 1
-        except OSError as exc:
-            report["notes"].append("open %s: %s" % (entry["node"], exc))
-            continue
-        if read4(trial, 0, tries=3) is not None or read1(trial, 0, tries=3) is not None:
-            ch = trial
-            report["channel"] = {"node": entry["node"], "payload_bytes": size,
-                                 "interface_number": entry["interface_number"]}
-            break
-        trial.close()
-        report["notes"].append("no answer on %s" % entry["node"])
-
-    if candidates and ch is None:
-        print("\n  the mouse did not answer the memory read on any interface.")
-        print("  Please attach the file anyway, the descriptors are in it.")
-
-    if ch is not None:
-        print("\n  talking to %s" % ch.node)
-        try:
-            section("Firmware and sensor")
-            if asks_firmware(bcd):
-                for label, which in (("main", 0x00), ("receiver", 0x02)):
-                    ver, raw = firmware_version(ch, which)
-                    report["firmware"][label] = {"version": ver, "reply": raw}
-                    print("  firmware %-9s %s" % (label, ver if ver is not None else "(no answer)"))
-            else:
-                print("  firmware: not asked; Windows does not ask this device version")
-            for register in (0, 1):
-                value, raw = read_sensor(ch, register)
-                report["sensor"]["reg%d" % register] = {"value": value, "reply": raw}
-                print("  sensor register %d  %s" % (register,
-                      "0x%02X" % value if value is not None else "(no answer)"))
-
-            section("Settings memory")
-            memory = dump_memory(ch)
-            report["memory"] = {"bytes_read": len(memory),
-                                "hex": memory_lines(memory)}
-            if 16 in memory:
-                print("  active profile %d of %d" % (memory[16] >> 4, memory[16] & 0x0F))
-            print("  %d of %d bytes read, %d requests sent"
-                  % (len(memory), MEMORY_END, ch.sent))
-        finally:
-            ch.close()
 
     out = args.out or ("makalu-max-probe-%s.json"
                        % datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     with open(out, "w", encoding="utf-8") as handle:
-        json.dump(report, handle, indent=1)
+        handle.write(report_text(report))
     print("\nWritten: %s" % os.path.abspath(out))
     print("Please attach that file to issue #115.")
     print("It holds the mouse's USB descriptors and its stored settings,")

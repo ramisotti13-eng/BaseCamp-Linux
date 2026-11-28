@@ -1,0 +1,128 @@
+// Settings > System: every outside program the app uses (green or red, what it is for, what of the
+// user's setup uses it), the install button or the command to copy, the ydotoold service, the udev
+// rule and "reset hints". Only at the PC (system.* is pc_only).
+import bc from "../bridge.js";
+import { t } from "../i18n.js";
+import { h, append, clear, toast, makeScope, confirmDialog } from "../ui.js";
+import { frame, panel, withId } from "./set-common.js";
+import * as sys from "../system-check.js";
+
+let scope = null;
+
+const list = (ids) => ids.map(sys.featureLabel).join(", ");
+
+function toolRow(row, busy) {
+  const missing = !row.present;
+  const where = row.server ? row.server.host + ":" + row.server.port : "";
+  const state = !missing ? "sys_ok" : row.missing_what === "server" ? "sys_missing_server" : "sys_missing";
+  const right = missing && row.can_install
+    ? h("button", { class: "btn primary", type: "button", disabled: busy, onclick: () => sys.install([row.id]) }, t("sys_install"))
+    : null;
+  return h("div", { class: "sysrow", "data-tool": row.id },
+    h("span", { class: "dot " + (missing ? "bad" : "ok"), "aria-hidden": "true" }),
+    h("div", { class: "sysmain" },
+      h("div", { class: "sysname" }, h("b", null, row.name),
+        h("span", { class: "sysstate" + (missing ? " bad" : "") }, t(state))),
+      h("div", { class: "help" }, t("sys_for", { list: list(row.features || []) })),
+      row.needed_by && row.needed_by.length
+        ? h("div", { class: "help" + (missing ? " warn" : "") }, t("sys_used_by", { list: list(row.needed_by) })) : null,
+      missing && row.dismissed ? h("div", { class: "help" }, t("sys_hint_off")) : null,
+      missing && row.hint ? h("div", { class: "help" }, t(row.hint === "server" ? "sys_orgb_server" : "sys_orgb_get", { where })) : null,
+      missing && !row.can_install && row.command ? sys.commandBox(row.command) : null),
+    right);
+}
+
+/** A program reached over the network (Companion, the Home Assistant broker): nothing to install here. */
+function serviceRow(row) {
+  const missing = row.needed && row.present === false;
+  const state = !row.needed ? "sys_service_unused" : missing ? "sys_service_missing" : "sys_service_ok";
+  return h("div", { class: "sysrow", "data-tool": row.id },
+    h("span", { class: "dot " + (missing ? "bad" : row.needed ? "ok" : "off"), "aria-hidden": "true" }),
+    h("div", { class: "sysmain" },
+      h("div", { class: "sysname" }, h("b", null, row.name),
+        h("span", { class: "sysstate" + (missing ? " bad" : "") }, t(state))),
+      h("div", { class: "help" }, t("sys_for", { list: t(row.for || "sys_companion_for") })),
+      missing ? h("div", { class: "help warn" }, t(row.hint || "sys_companion_hint")) : null));
+}
+
+function daemonPanel(r, busy) {
+  const d = r.daemon || {};
+  if (!d.ydotool && r.session !== "wayland") return null;
+  const state = !d.ydotool ? null : !d.binary ? "sys_daemon_missing" : d.running ? "sys_daemon_running" : "sys_daemon_stopped";
+  const ok = d.running;
+  const setup = async () => {
+    const yes = await confirmDialog({ title: t("sys_daemon_confirm_title"), message: t("sys_daemon_confirm"), okLabel: t("sys_daemon_setup") });
+    if (yes) sys.setupDaemon();
+  };
+  return withId("sys-daemon", panel(t("sys_daemon_title"),
+    h("p", { class: "help", style: "margin-top:12px" }, t("sys_daemon_help")),
+    state ? h("div", { class: "sysrow" }, h("span", { class: "dot " + (ok ? "ok" : "bad"), "aria-hidden": "true" }),
+      h("div", { class: "sysmain" }, h("div", { class: "sysname" }, h("b", null, "ydotoold"),
+        h("span", { class: "sysstate" + (ok ? "" : " bad") }, t(state))),
+      !d.binary && d.command ? sys.commandBox(d.command) : null),
+      d.can_setup && !d.running ? h("button", { class: "btn", type: "button", disabled: busy, onclick: setup }, t("sys_daemon_setup")) : null)
+      : h("div", { class: "help" }, t("sys_daemon_no_ydotool"))));
+}
+
+function udevPanel(r, busy) {
+  const u = r.udev || {};
+  const st = u.status || "missing";
+  const dot = st === "current" ? "ok" : st === "outdated" ? "warn" : "bad";
+  const label = { current: "sys_udev_current", outdated: "sys_udev_outdated", missing: "sys_udev_missing" }[st] || "sys_udev_missing";
+  const btn = st !== "current" && u.can_install
+    ? h("button", { class: "btn primary", type: "button", disabled: busy, onclick: () => sys.installRule() }, t(st === "outdated" ? "sys_udev_update" : "sys_install"))
+    : null;
+  return withId("sys-udev", panel(t("sys_udev_title"),
+    h("div", { class: "sysrow" }, h("span", { class: "dot " + dot, "aria-hidden": "true" }),
+      h("div", { class: "sysmain" },
+        h("div", { class: "sysname" }, h("b", null, "99-mountain.rules"), h("span", { class: "sysstate" + (st === "current" ? "" : " bad") }, t(label))),
+        h("div", { class: "help" }, t("sys_udev_help")),
+        u.found && u.found.length ? h("div", { class: "help" }, t("sys_udev_found", { paths: u.found.join(", ") })) : null,
+        u.shadow_package ? h("div", { class: "help warn" }, t("sys_udev_shadow")) : null,
+        st !== "current" && !u.can_install && u.command ? sys.commandBox(u.command) : null,
+        u.dismissed && st !== "current" ? h("div", { class: "help" }, t("sys_hint_off")) : null),
+      btn)));
+}
+
+export async function mount(el) {
+  scope = makeScope();
+  const fr = frame(el, "system", false);
+  const host = h("div", { class: "stack" });
+  fr.main.append(host);
+
+  function render(r) {
+    clear(host);
+    if (!r) { host.append(h("div", { class: "help" }, t("ui_error", { err: "system.check" }))); return; }
+    const busy = sys.jobRunning();
+    const d = r.distro || {};
+    const notes = [];
+    if (d.immutable) notes.push(t("sys_err_immutable"));
+    else if (!r.pkexec) notes.push(t("sys_no_pkexec"));
+    else if (!d.family) notes.push(t("sys_unknown_distro"));
+    append(host, [
+      h("div", { class: "status", role: "status" },
+        h("span", { class: "chip" }, t("sys_distro", { name: d.name || d.id || "?" }) + " · " + (r.session === "wayland" ? "Wayland" : "X11")),
+        busy ? h("span", { class: "chip warn" }, t("sys_job_running")) : null),
+      withId("sys-tools", panel(t("sys_title"),
+        h("p", { class: "help", style: "margin-top:12px" }, t("sys_help")),
+        notes.map((n) => h("p", { class: "help warn" }, n)),
+        h("div", { class: "syslistrows" }, (r.tools || []).map((row) => toolRow(row, busy)),
+          (r.services || []).map(serviceRow)))),
+      daemonPanel(r, busy),
+      udevPanel(r, busy),
+      withId("sys-reset", panel(t("sys_reset_title"),
+        h("p", { class: "help", style: "margin-top:12px" }, t("sys_reset_help")),
+        h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: async () => {
+          const res = await bc.call("system.reset_dismissed");
+          if (res && res.ok) { toast(t("sys_reset_done"), "ok"); sys.load(true); } else toast(sys.errText(res), "err");
+        } }, t("sys_reset")))))]);
+  }
+
+  scope.add(sys.onChange(render));
+  render(await sys.load(true));
+}
+
+export function unmount() {
+  if (scope) scope.dispose();
+  scope = null;
+}

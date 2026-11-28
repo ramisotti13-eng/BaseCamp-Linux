@@ -275,6 +275,7 @@ class Plugin:
         self._last_info = None
         self._dp_key = None        # auto-detect from DisplayPad action config
         self._dp_last_key = None   # track what's on the button to avoid re-uploads
+        self._vp_last = None       # the same for virtual pad keys
         self._dp_font = None
         self._dp_font_sm = None
 
@@ -445,6 +446,7 @@ class Plugin:
         # what was drawn before means nothing is pushed for the track that
         # is still playing and the key keeps the icon instead (#99).
         self._dp_last_key = None
+        self._vp_last = None
         self._last_thumb_key = None
         self._thread = threading.Thread(target=self._poll_loop, args=(stop,),
                                         daemon=True)
@@ -464,6 +466,7 @@ class Plugin:
                     info["art"] = _load_art(info.get("art_url"))
                 self.ctx.schedule(0, lambda i=info: self._update_ui(i))
                 self._update_displaypad(info)
+                self._update_vpads(info)
             except Exception:
                 pass
             stop.wait(2)
@@ -711,6 +714,99 @@ class Plugin:
             return                   # the pad moved on while this was drawn
         self.ctx.push_displaypad_image(key, img)
 
+    def _draw_frame(self, info):
+        """The 102 x 102 picture for a key: the track (title, artist, status,
+        cover), or the idle card when nothing plays. Used for the DisplayPad's
+        key and for virtual pad keys."""
+        if not info or not info.get("title"):
+            img = Image.new("RGB", (102, 102), (22, 22, 46))
+            draw = ImageDraw.Draw(img)
+            font = self._get_dp_font(10)
+            draw.text((20, 40), "No Media", fill=(80, 80, 120), font=font)
+            return img
+        title = info["title"]
+        status = info.get("status", "")
+        artist = info.get("artist", "")
+        art = info.get("art")
+        S = 102
+        over_art = art is not None
+        img = (art.key.copy() if over_art
+               else Image.new("RGB", (S, S), (16, 16, 36)))
+        draw = ImageDraw.Draw(img)
+        font = self._get_dp_font(11)
+        font_sm = self._get_dp_font(9)
+
+        # Status bar top
+        if status == "Playing":
+            draw.rectangle([0, 0, S, 3], fill=(14, 165, 233))
+        elif status == "Paused":
+            draw.rectangle([0, 0, S, 3], fill=(245, 197, 66))
+
+        # Title (word-wrapped, max 4 lines)
+        y = 8
+        words = title.split()
+        lines = []
+        line = ""
+        for w in words:
+            test = f"{line} {w}".strip()
+            bbox = draw.textbbox((0, 0), test, font=font)
+            if bbox[2] - bbox[0] > S - 12 and line:
+                lines.append(line)
+                line = w
+            else:
+                line = test
+        if line:
+            lines.append(line)
+
+        for ln in lines[:4]:
+            draw.text((6, y), ln, fill=(224, 224, 224), font=font)
+            y += 15
+
+        # Artist (1 line, truncated)
+        if artist:
+            y = max(y + 2, 68)
+            # Truncate if too long
+            while draw.textbbox((0, 0), artist, font=font_sm)[2] > S - 12 and len(artist) > 5:
+                artist = artist[:-2]
+            # Lighter over a cover: the muted grey the plain background
+            # was built for disappears into a busy picture.
+            draw.text((6, y), artist,
+                      fill=(190, 190, 210) if over_art else (100, 100, 140),
+                      font=font_sm)
+
+        # Play/Pause icon bottom
+        if status == "Playing":
+            # Two vertical bars (pause icon)
+            draw.rectangle([40, 88, 45, 98], fill=(14, 165, 233))
+            draw.rectangle([50, 88, 55, 98], fill=(14, 165, 233))
+        elif status == "Paused":
+            # Triangle (play icon)
+            draw.polygon([(42, 88), (42, 98), (56, 93)], fill=(245, 197, 66))
+
+        return img
+
+    def _update_vpads(self, info):
+        """Draw the same picture on every virtual pad key that shows Now
+        Playing (an optional extra of the 4.0 plugin API). Runs in the poll
+        thread; only redrawn when the track, its status or its cover changed."""
+        get = getattr(self.ctx, "get_vpad_keys", None)
+        push = getattr(self.ctx, "push_vpad_image", None)
+        if get is None or push is None:
+            return
+        keys = get("now_playing")
+        marks = {(k["pad"], k["page"], k["key"]) for k in keys}
+        if not marks:
+            self._vp_last = None
+            return
+        art = info.get("art") if info else None
+        sig = ((info or {}).get("title"), (info or {}).get("status"), art is not None)
+        if self._vp_last is not None and self._vp_last[0] == sig and self._vp_last[1] == marks:
+            return
+        self._vp_last = (sig, marks)
+        img = self._draw_frame(info)
+        for pad, _page, key in sorted(marks):
+            push(pad, key, img)
+
     def _update_displaypad(self, info):
         """Render now-playing info onto a DisplayPad button (runs in poll thread)."""
         # Find which button the user assigned to now_playing, on the page
@@ -732,11 +828,7 @@ class Plugin:
             if self._dp_last_key == dp_key:
                 return
             self._dp_last_key = dp_key
-            img = Image.new("RGB", (102, 102), (22, 22, 46))
-            draw = ImageDraw.Draw(img)
-            font = self._get_dp_font(10)
-            draw.text((20, 40), "No Media", fill=(80, 80, 120), font=font)
-            self._show_on_key(page, self._dp_key, img)
+            self._show_on_key(page, self._dp_key, self._draw_frame(info))
             return
 
         title = info["title"]
@@ -755,61 +847,7 @@ class Plugin:
         self._dp_last_key = dp_key
 
         try:
-            S = 102
-            over_art = art is not None
-            img = (art.key.copy() if over_art
-                   else Image.new("RGB", (S, S), (16, 16, 36)))
-            draw = ImageDraw.Draw(img)
-            font = self._get_dp_font(11)
-            font_sm = self._get_dp_font(9)
-
-            # Status bar top
-            if status == "Playing":
-                draw.rectangle([0, 0, S, 3], fill=(14, 165, 233))
-            elif status == "Paused":
-                draw.rectangle([0, 0, S, 3], fill=(245, 197, 66))
-
-            # Title (word-wrapped, max 4 lines)
-            y = 8
-            words = title.split()
-            lines = []
-            line = ""
-            for w in words:
-                test = f"{line} {w}".strip()
-                bbox = draw.textbbox((0, 0), test, font=font)
-                if bbox[2] - bbox[0] > S - 12 and line:
-                    lines.append(line)
-                    line = w
-                else:
-                    line = test
-            if line:
-                lines.append(line)
-
-            for ln in lines[:4]:
-                draw.text((6, y), ln, fill=(224, 224, 224), font=font)
-                y += 15
-
-            # Artist (1 line, truncated)
-            if artist:
-                y = max(y + 2, 68)
-                # Truncate if too long
-                while draw.textbbox((0, 0), artist, font=font_sm)[2] > S - 12 and len(artist) > 5:
-                    artist = artist[:-2]
-                # Lighter over a cover: the muted grey the plain background
-                # was built for disappears into a busy picture.
-                draw.text((6, y), artist,
-                          fill=(190, 190, 210) if over_art else (100, 100, 140),
-                          font=font_sm)
-
-            # Play/Pause icon bottom
-            if status == "Playing":
-                # Two vertical bars (pause icon)
-                draw.rectangle([40, 88, 45, 98], fill=(14, 165, 233))
-                draw.rectangle([50, 88, 55, 98], fill=(14, 165, 233))
-            elif status == "Paused":
-                # Triangle (play icon)
-                draw.polygon([(42, 88), (42, 98), (56, 93)], fill=(245, 197, 66))
-
+            img = self._draw_frame(info)
             self._show_on_key(page, self._dp_key, img)
         except Exception as e:
             print(f"[NowPlaying] DisplayPad render error: {e}", flush=True)

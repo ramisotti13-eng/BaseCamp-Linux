@@ -1,0 +1,179 @@
+/* The narrow layout: phones (portrait and landscape) and small tablets in portrait, the whole
+   interface at the remote server's /app (spec 2026-11-25, Part A). The desktop must not change:
+   every rule of this file sits inside @media (max-width: 760px) (a phone in landscape, 844 x 390,
+   is wider: a touch screen lower than 480 px counts as narrow too), or (pointer: coarse) for a
+   phone (body.remote), and tools/test_web_static.py fails on a rule outside them. Loaded last.
+
+   Top bar: logo, the page's name, the menu button; the devices and Settings in a drawer.
+   A screen's rail is a row of tabs under the bar, the columns stack (list, picture, inspector),
+   dialogs are sheets from the bottom, keyboards scroll sideways where their keys would get
+   smaller than 28 px. */
+
+@media (max-width: 760px), (pointer: coarse) and (max-height: 480px) and (max-width: 1000px) {
+  html, body { height: auto; min-height: 100%; overflow: visible; }
+  body { overflow-x: hidden; }
+
+  /* ── top bar and drawer ─────────────────────────────────────────────── */
+  .topbar { position: sticky; top: 0; z-index: 40; height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+  .brand { width: auto; height: 56px; flex: none; }
+  .brand img { height: 28px; }
+  .brand.on::before { display: none; }
+  #curname { display: block; flex: 1 1 auto; min-width: 0; margin-left: 12px; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .win { margin-left: 4px; gap: 2px; }
+  .win #gear { display: none; }        /* Settings is in the drawer */
+  .win #searchbtn { display: none; }   /* the search is the first entry of the drawer */
+  .nav .navsearch { display: flex; align-items: center; gap: 14px; flex: none; height: 54px; padding: 0 max(24px, env(safe-area-inset-left)); width: 100%;
+    background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--fg-dim); font: inherit; font-family: var(--font-head); font-style: italic;
+    text-transform: uppercase; font-size: 22px; text-align: left; }
+  .nav .navsearch svg { width: 24px; height: 24px; }
+  .searchbox { top: calc(56px + env(safe-area-inset-top) + 6px); left: 10px; right: 10px; width: auto; max-height: calc(100vh - 80px - env(safe-area-inset-top)); }
+  /* A hit in two lines that wrap: the name, then where it is (no cut-off names on a narrow screen). */
+  .sb-item { padding: 11px 14px; flex-wrap: wrap; row-gap: 2px; }
+  .sb-label { flex: 1 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .sb-where { flex: 1 0 100%; order: 3; white-space: normal; overflow-wrap: anywhere; }
+  #menubtn { display: grid; place-items: center; width: 44px; height: 44px; flex: none; margin-left: 2px; padding: 0; background: none; border: 0; border-radius: 3px; color: var(--fg); }
+  #menubtn svg { width: 24px; height: 24px; }
+  body.drawer #menubtn { background: var(--card); }
+  .nav { display: none; position: fixed; z-index: 45; top: calc(56px + env(safe-area-inset-top)); left: 0; right: 0; bottom: 0; margin: 0; height: auto;
+    flex-direction: column; gap: 0; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); background: var(--bar); overflow-y: auto; overscroll-behavior: contain; }
+  body.drawer .nav { display: flex; }
+  body.drawer { overflow: hidden; }
+  .nav a { flex: none; height: 54px; padding: 0 max(24px, env(safe-area-inset-left)); font-size: 22px; border-bottom: 1px solid var(--line); }
+  .nav a.on::before { left: 0; right: auto; top: 10px; bottom: 10px; width: 5px; height: auto; border-radius: 0 4px 4px 0; }
+  .nav .navx { display: contents; }
+  .nav .navx:first-of-type a { margin-top: 12px; border-top: 1px solid var(--line); }
+
+  #view { height: auto; min-height: calc(100vh - 56px); padding-bottom: env(safe-area-inset-bottom); }
+
+  /* ── a screen: rail as tabs, one column ─────────────────────────────── */
+  .devpage, .devpage.nocol { display: flex; flex-direction: column; gap: 12px; height: auto; padding: 0 max(12px, env(safe-area-inset-right)) 28px max(12px, env(safe-area-inset-left)); }
+  .rail { position: sticky; top: calc(56px + env(safe-area-inset-top)); z-index: 30; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+    margin: 0 -12px; padding: 0 6px; gap: 0; background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: none; flex: none; }
+  .rail::-webkit-scrollbar { display: none; }
+  .rail a { flex: none; height: 48px; flex-direction: row; gap: 8px; padding: 0 12px; font-size: 11px; white-space: nowrap; overflow-wrap: normal; }
+  .rail a svg { width: 20px; height: 20px; }
+  .rail a.on::before { left: 8px; right: 8px; top: auto; bottom: 0; width: auto; height: 4px; border-radius: 4px 4px 0 0; }
+  .col { flex: none; }
+  .col .head { height: 52px; }
+  .col .rows { max-height: 42vh; }
+  .main { overflow: visible; align-items: stretch; padding: 0; min-height: 0; }
+  .main > * { max-width: 100%; }
+  .status { margin-bottom: 4px; min-height: 0; }
+
+  /* pictures of devices and their keys: the width of the screen */
+  .padbox, .padbox.photo { width: 100%; align-self: center; }
+  .legend { gap: 10px 18px; }
+  .inspector, .panel { padding: 0 14px 16px; }
+  .inspector { margin-top: 16px; }
+  .inspector .head, .panel .head { height: 52px; }
+  .grid2, .e60ctl .grid2 { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .scn-row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .scn-entry .field, .scn-entry select { flex: 1 1 100%; }
+  .scn-days { flex: 1 1 100%; justify-content: space-between; }
+  .scn-day { flex: 1 1 0; height: 40px; padding: 0; }
+  .qa-wide { max-width: none; }
+  .cols2, .ddpage, .indgrid, .mklbody, .kbgrid, .e60row, .mkset { grid-template-columns: minmax(0, 1fr); }
+  .ddpage { gap: 14px; }
+  .mkrow, .mklrow { flex-direction: column; align-items: stretch; gap: 16px; }
+  .mkpicwrap { align-items: center; }
+  .mkbox { height: min(420px, 62vh); align-self: center; }
+  .ledgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dpirow { grid-template-columns: 64px minmax(0, 1fr); gap: 8px 12px; }
+  .kbfields .fnbox, .kbfields .valbox { width: 100%; flex: 1 1 100%; }
+  .actions { flex-wrap: wrap; gap: 10px; }
+  .tabbar { overflow-x: auto; scrollbar-width: none; }
+  .rset .rpair { flex-direction: column; align-items: center; }
+  .rset .rportrow { flex-wrap: wrap; }
+  .rset .rbox .help { margin-left: 0; }
+  .prof-picwrap, .prof-pic { width: 104px; height: 104px; }
+  .prof-name { font-size: 26px; }
+  .steps .step { grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr); row-gap: 6px; }
+  .inline-row:has(> #mac-add) { flex-wrap: wrap; }
+  #mac-add { flex: 1 1 100%; }
+  .steps .step:not(.net) > :nth-child(2) { grid-column: 2 / -1; grid-row: 1; }
+  .steps .step:not(.net) > :nth-child(3) { grid-column: 2 / -1; grid-row: 2; }
+  .steps .step:not(.net) > :nth-child(4) { grid-column: 2; grid-row: 3; }
+  .steps .step:not(.net) > :nth-child(5) { grid-column: 3; grid-row: 3; justify-self: end; }
+  .steps .step.net > :nth-child(1), .steps .step.net > :nth-child(2) { grid-row: 1; }
+  .steps .step.net > :nth-child(2) { grid-column: 2 / -1; }
+  .steps .step.net > :nth-child(4) { grid-column: 2; grid-row: 2; }
+  .steps .step.net > :nth-child(5) { grid-column: 3; grid-row: 2; justify-self: end; }
+  .steps .step.net > :nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
+
+  /* keyboards: never smaller than ~28 px a key; the stage scrolls sideways (two fingers zoom the page) */
+  .kbf-stage, .stage, .pkwrap, .e60hero { overflow-x: auto; overflow-y: hidden; align-items: flex-start; justify-content: flex-start; -webkit-overflow-scrolling: touch; }
+  .kbf-stage .kbf.kbf-everest_max, .kbf-stage .kbf.kbf-binding.kbf-everest_max { min-width: 720px; }
+  .kbf-stage .kbf.kbf-everest60, .e60hero .kbf.kbf-everest60 { min-width: 460px; }
+  .emkb { min-width: 720px; }
+  .kbf-legend { width: auto; max-width: 100%; flex-wrap: wrap; gap: 8px 16px; padding: 10px 14px; }
+  .ddcols { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .ddsegs, .ddseg { flex-wrap: wrap; }
+
+  /* home */
+  .home { height: auto; overflow: visible; padding: 16px max(12px, env(safe-area-inset-right)) 24px max(12px, env(safe-area-inset-left)); }
+  .devices { grid-template-columns: minmax(0, 1fr); grid-auto-rows: 150px; gap: 14px; padding-bottom: 14px; }
+  .banners { grid-template-columns: minmax(0, 1fr); min-height: 0; margin-top: 14px; }
+  .banner { padding: 22px 22px 64px; }
+  .banner .cta { right: 18px; }
+  .foot { flex-wrap: wrap; gap: 14px; }
+
+  /* quick access: one column of cards, big touch targets */
+  .quick { height: auto; overflow: visible; padding: 16px max(12px, env(safe-area-inset-right)) 28px max(12px, env(safe-area-inset-left)); }
+  .qa-title { font-size: 24px; margin-bottom: 14px; }
+  .qa-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .qa-card { padding: 16px 16px 20px; }
+  .qa-head { margin-bottom: 14px; }
+  .qa-more { width: 44px; height: 44px; margin: -4px -8px -4px 0; }
+  .qa-card .rgbseg { gap: 0; }
+  .qa-card .rgbsegbtn { flex: 1 1 64px; min-height: 44px; }
+  .qa-card input[type=range] { min-height: 32px; }
+
+  /* the virtual pads: the stage gets a height of its own (the page scrolls) */
+  .vpstage { flex: none; height: min(92vw, 62vh); min-height: 200px; }
+
+  /* dialogs as sheets from the bottom, the toasts across the width */
+  .scrim { place-items: end stretch; }
+  .dialog, .dialog.wide, .dialog.ie { width: 100%; max-width: none; max-height: 92vh; overflow-y: auto; border-radius: 10px 10px 0 0;
+    padding: 0 max(16px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .dialog .actions { justify-content: stretch; }
+  .dialog .actions .btn { flex: 1 1 auto; justify-content: center; }
+  .libgrid { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); max-height: 50vh; }
+  .picrow { flex-wrap: wrap; }
+  .ddmon .head { height: auto; min-height: 52px; flex-wrap: wrap; row-gap: 6px; padding-top: 8px; padding-bottom: 8px; }
+  .ddmon .head .monstate { order: 3; flex: 1 1 100%; }
+  .ddmeters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #toasts { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .toast { max-width: none; }
+  .phone-refused { min-height: calc(100vh - 56px); }
+  .phone-refused h1 { font-size: 30px; }
+  /* The system check: the button under its row, the command over its Copy button. */
+  .sysrow { flex-wrap: wrap; }
+  .sysmain { flex-basis: calc(100% - 24px); }
+  .sysrow > .btn { margin-left: 24px; }
+  .syscmd { flex-direction: column; align-items: stretch; }
+  /* Settings > Features in a narrow window: bigger switches, the line under the name. */
+  .featrow { padding: 14px 0; row-gap: 2px; }
+  .featsw input { width: 22px; height: 22px; }
+  .featdesc { margin-left: 34px; }
+}
+
+/* A phone in landscape: the bar stays low, the stage fits the height. */
+@media (max-width: 1000px) and (max-height: 480px) and (orientation: landscape) {
+  body.remote .vpstage { height: 72vh; }
+  body.remote .mkbox { height: 78vh; }
+}
+
+/* Touch: targets of 44 px, and what a hover shows is shown always. Only on a phone (body.remote),
+   so a touch screen on the PC keeps the desktop. */
+@media (pointer: coarse) {
+  body.remote .btn { min-height: 44px; }
+  body.remote .iconbtn { width: 44px; height: 44px; }
+  body.remote .iconbtn svg { width: 20px; height: 20px; }
+  body.remote .field { min-height: 44px; }
+  body.remote .check input, body.remote .actlab input { width: 22px; height: 22px; }
+  body.remote .row .acts { opacity: 1; }
+  body.remote .segbtn, body.remote .rgbsegbtn { min-height: 44px; }
+  body.remote .ie-del { opacity: 1; }
+  body.remote .kbf, body.remote .emkb { touch-action: pan-x pan-y pinch-zoom; }
+  body.remote input[type=range] { min-height: 32px; }
+}
