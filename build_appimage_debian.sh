@@ -9,7 +9,7 @@
 #                                               builder image (what the first form runs;
 #                                               also the way to build from a Windows host)
 #
-# Produces BaseCamp-Linux-x86_64-debian.AppImage at the repo root. The Fedora
+# Produces BaseCamp-Linux-x86_64.AppImage at the repo root. The Fedora
 # build is made natively (see the .spec files + appimagetool); this one needs a
 # Debian environment for the older glibc, hence the container.
 #
@@ -20,7 +20,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-OUT=BaseCamp-Linux-x86_64-debian.AppImage
+OUT=BaseCamp-Linux-x86_64.AppImage
 SPECS="BaseCamp-Linux basecamp-controller basecamp-tray everest60-controller makalu-controller"
 
 if [ "${1:-}" != "--in-container" ]; then

@@ -21,7 +21,7 @@ optdepends=('xdotool: keypress/text actions on X11'
             'kdialog: native file picker on KDE'
             'playerctl: required by the Now Playing plugin (MPRIS media control)'
             'libpulse: per-app volume and mute via pactl (Now Playing plugin)')
-source=("${pkgname}-${pkgver}.AppImage::https://github.com/ramisotti13-eng/BaseCamp-Linux/releases/download/v${pkgver}/BaseCamp-Linux-${pkgver}-x86_64-debian.AppImage"
+source=("${pkgname}-${pkgver}.AppImage::https://github.com/ramisotti13-eng/BaseCamp-Linux/releases/download/v${pkgver}/BaseCamp-Linux-${pkgver}-x86_64.AppImage"
         "99-mountain.rules::https://raw.githubusercontent.com/ramisotti13-eng/BaseCamp-Linux/v${pkgver}/99-mountain.rules"
         "app_icon_256.png::https://raw.githubusercontent.com/ramisotti13-eng/BaseCamp-Linux/v${pkgver}/resources/app_icon_256.png"
         "basecamp-linux.desktop"

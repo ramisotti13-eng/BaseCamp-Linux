@@ -90,14 +90,14 @@ All screenshots in this README come from the demo mode (`--demo`): made-up devic
 
 **The short way (most people):**
 
-1. Download `BaseCamp-Linux-<version>-x86_64-debian.AppImage` from the **[latest release](../../releases/latest)** (one file for every distribution).
+1. Download `BaseCamp-Linux-<version>-x86_64.AppImage` from the **[latest release](../../releases/latest)** (one file for every distribution).
 2. Open a terminal in your download folder and start it:
    ```bash
-   chmod +x BaseCamp-Linux-*-x86_64-debian.AppImage
-   ./BaseCamp-Linux-*-x86_64-debian.AppImage
+   chmod +x BaseCamp-Linux-*-x86_64.AppImage
+   ./BaseCamp-Linux-*-x86_64.AppImage
    ```
 3. On the first start (with a Mountain device plugged in) a window **"Something is missing"** asks to install the device rule. Press **Install** and type your password. Then unplug and replug your Mountain devices.
-4. Optional: `./BaseCamp-Linux-*-x86_64-debian.AppImage --install` puts BaseCamp Linux into your app menu.
+4. Optional: `./BaseCamp-Linux-*-x86_64.AppImage --install` puts BaseCamp Linux into your app menu.
 
 That's it. On Arch you can take the [AUR package](#arch--cachyos--manjaro-aur) instead. Coming from 3.x? The app updates itself to 4.0, see the box below.
 
@@ -106,23 +106,24 @@ That's it. On Arch you can take the [AUR package](#arch--cachyos--manjaro-aur) i
 
 One self-contained AppImage, no Python installation required. It lives on the
 **[latest release](../../releases/latest)** as
-`BaseCamp-Linux-<version>-x86_64-debian.AppImage`. It is built on Debian 12, the
+`BaseCamp-Linux-<version>-x86_64.AppImage`. It is built on Debian 12, the
 oldest system it supports, and runs on newer Debian-, Fedora- and Arch-based
-systems the same way: everything it needs is inside it.
+systems the same way: it brings Python, the web view and every library it needs,
+and takes only the graphics driver from your system.
 
 Then let the app bring itself up to date. It asks GitHub on startup and offers
 the newest version in a popup; small fixes come as a patch of a few hundred KB
 that installs in a couple of seconds. See [Settings, backup and updates](#settings-backup-and-updates).
 
 ```bash
-chmod +x BaseCamp-Linux-*-x86_64-debian.AppImage
-./BaseCamp-Linux-*-x86_64-debian.AppImage
+chmod +x BaseCamp-Linux-*-x86_64.AppImage
+./BaseCamp-Linux-*-x86_64.AppImage
 ```
 
 To add BaseCamp Linux to your app menu, run it once with `--install`:
 
 ```bash
-./BaseCamp-Linux-*-x86_64-debian.AppImage --install
+./BaseCamp-Linux-*-x86_64.AppImage --install
 ```
 
 This installs the icon and desktop entry to `~/.local/share/`. After that you can launch it directly from your application launcher.
@@ -149,7 +150,7 @@ machine, the classic one starts by itself and says why. See [First start and the
 
 > If you get a FUSE error on startup, add `--appimage-extract-and-run`:
 > ```bash
-> ./BaseCamp-Linux-*-x86_64-debian.AppImage --appimage-extract-and-run
+> ./BaseCamp-Linux-*-x86_64.AppImage --appimage-extract-and-run
 > ```
 
 ---

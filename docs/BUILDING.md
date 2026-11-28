@@ -77,7 +77,7 @@ CONTAINER_ENGINE=podman ./build_appimage_debian.sh
 
 The script builds the image `basecamp4-debian-builder` first (only the first
 time takes long), then the application inside it. At the end it prints
-`>> Done: BaseCamp-Linux-x86_64-debian.AppImage`, and the file is in the
+`>> Done: BaseCamp-Linux-x86_64.AppImage`, and the file is in the
 folder, owned by you. The lines `WARNING: Failed to collect submodules for
 'pystray'` on the way are harmless: the build container has no display.
 
@@ -88,8 +88,8 @@ settings once, since 4.0 uses the same files and takes your 3.x profiles over:
 
 ```bash
 cp -a ~/.config/mountain-time-sync ~/mts-backup
-chmod +x BaseCamp-Linux-x86_64-debian.AppImage
-./BaseCamp-Linux-x86_64-debian.AppImage
+chmod +x BaseCamp-Linux-x86_64.AppImage
+./BaseCamp-Linux-x86_64.AppImage
 ```
 
 The devices need the udev rule once (also for the release AppImage). It is in
