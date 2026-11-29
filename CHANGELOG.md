@@ -1,5 +1,51 @@
 # Changelog
 
+## [4.1.2] - 2026-11-29
+
+A new kind of DisplayPad key and fixes for 4.1.1, on Linux and Windows. Frans' reports #119, #120 and #122 are in it.
+
+- **DisplayPad keys with two states (a toggle, as on a Stream Deck).** A key can switch on "Two states": the first press runs its action and shows a second picture, the next press runs a second action and shows its own picture again, and so on. Mic on / mic off, light on / light off, start / stop. The state is kept across restarts; only that key is sent to the pad. A toggle key has no double-click, hold, release or repeat. Under DisplayPad > Key binding, off unless you switch it on.
+- **Whole picture in the image editor.** A new button "Whole picture" puts all of a picture or GIF into the frame, the rest stays black, so a 16:9 picture shows completely as a DisplayPad fullscreen instead of losing its top and bottom. The frame can be dragged bigger up to that and moved, so the picture can also sit on the left or right; making it smaller to cut out a part works as before. For the fullscreen the editor shows a wide preview. Key pictures have it too.
+- **The "Sound output" key action works on Windows too.** It switches the default sound output there the way Windows' sound settings do; programs that follow the default device move with it.
+- **Virtual pads on the home page.** With virtual pads the home page has a card with them, each a link straight to that pad, also when a DisplayPad is plugged in (#119, #120).
+- **One look on every device page.** The effect lists of the Everest Max, Everest 60, Makalu and MacroPad have the same heading and the same signs (the MacroPad had placeholders), the effect controls sit in the same places (brightness and speed side by side, colour 1 under brightness and colour 2 under speed, #122), sliders show percent, colours their #RRGGBB in capitals, and "colour" is spelled one way in English. Pages under the gear start at the left edge, and a switched-off feature keeps the settings rail.
+
+Fixes:
+
+- Everest 60: setting the side LEDs ended a running effect and turned the keys to the last per-key colours, because the keyboard has the ring's own colour only in per-key mode. With Static the keys now keep the static colour; with Custom the editor paints the ring; with the other effects the ring runs with the effect and the panel says so (#122). Settings: "Connected" with a capital (#122).
+- Python 3.12 printed two SyntaxWarnings at every start (backslashes of Windows paths in docstrings, #119).
+- DisplayPad settings: the minutes field of the screensaver was squeezed to a sliver.
+- Makalu settings: the mouse picture was drawn small beside its ring light.
+- **Windows: the app stood still for a minute at a time while the DisplayPad was busy** (a fullscreen GIF, an upload). Looking for devices asked every device for its name, and a busy DisplayPad lets each of these questions wait 5 seconds. So the devices showed up only a minute after a start, and DisplayPad commands such as setting a fullscreen GIF failed with "the DisplayPad did not answer in time". Devices are now found from what Windows knows without asking them, in milliseconds. Opening the DisplayPad had the same problem (hidapi read its name on every open and held up the whole app for 10 seconds each time, several times at every start, so the window took half a minute to come up): Windows opens it directly now. A task that holds the app up for more than 3 seconds is written to the log with where it stands.
+- Windows: switching profiles could fail with "access denied" when the profile list was being read at the same moment.
+
+## [4.1.1] - 2026-11-29
+
+Fixes for 4.1.0, on Linux:
+
+- DisplayPad: after leaving a page with Now Playing over several keys, its cover stayed visible between the keys of the next page. A page change now blanks the whole panel first when a picture over several keys was on it, as it already did after a fullscreen picture.
+- DisplayPad key binding: a key clicked in the first moment after opening the page showed "None" as its action (the list of action types was not loaded yet), and Apply then overwrote the key's action. Keys can be selected once the page has loaded.
+- The README shows the new things of 4.1 in their sections, with screenshots.
+
+## [4.1.0] - 2026-11-29
+
+New things for the DisplayPad and its keys, and pages for plugins in the window. I tested them on Nobara (KDE Plasma on Wayland) with a DisplayPad; the Windows version of 4.1.0 was built but its new parts were not tried on a Windows PC when this was written.
+
+- **A "Media" key action.** Play / pause, next track, previous track, louder, quieter and mute, picked from a list: no key names to type any more. Play / pause and the track keys go straight to the player that is playing (a video in the browser, Spotify, any MPRIS player; on Windows the system's media session), so they work on Wayland too, where a simulated media key often reaches nobody. Louder and quieter change the default output in 5 % steps and repeat while the key is held, like a keyboard's volume key. On the DisplayPad, the MacroPad and virtual pads.
+- **A "Sound output" key action (Linux).** Switch the sound to one output, or to the next of several (headset, speakers, HDMI); what is playing moves along. Not on Windows yet: the key says so there.
+- **DisplayPad keys: hold, let go, repeat.** A key can have a second action for a long press (its time is yours), one for letting go (push to talk: mute on press, unmute on release), and can repeat while it is held.
+- **Copy, paste and swap keys.** The key editor has Copy and Paste (also between the DisplayPad and a virtual pad), and dragging a key onto another on the DisplayPad screen swaps the two: action, picture and text.
+- **DisplayPad screensaver.** After a while without a key press, a picture or a GIF over the whole pad; the next press brings the keys back and does nothing else. Under DisplayPad > Settings, off by default.
+- **Smoother fullscreen GIFs.** A GIF over the whole pad now plays at its own speed and sends only what changed between frames; frames are skipped when the pad cannot keep up, instead of everything slowing down. The pad has no double buffer, so fast movement can still tear a little.
+- **Pictures over several keys, and Now Playing on a block of keys.** Put Now Playing on keys that form a rectangle (2x2, 2x4, a row ...) and the cover and the track span them, the gaps between the keys included. A wide block gets the cover on the left and the title (scrolling when it is long), artist, a progress bar and the time on the right. Under Settings > Plugins > Now Playing: the cover filled or shown whole, and how many columns it takes. Plugins can do the same (`push_displaypad_area`, see `docs/PLUGINS.md`).
+- **Plugin pages.** A plugin can show a page under Settings > Plugins without a toolkit of its own: text, pictures, progress, buttons, switches, sliders, lists (`page()` and `on_page()`, see `docs/PLUGINS.md`). Now Playing has one (cover, track, play / pause, mute, volume).
+
+Fixes:
+
+- DisplayPad: the pad could hang until it was unplugged after a write of part of its panel whose size was not a whole number of 512-byte blocks; every write is now padded to whole blocks.
+- DisplayPad: where the keys sit in the panel is measured on the pad now (12 px in, 135.2 px apart), so pictures over several keys and fullscreen pictures line up with the key windows.
+- Now Playing: covers from browsers installed as Flatpak (their picture is in the Flatpak's own /tmp) show now, and moving the mouse over other videos in YouTube's list no longer switches the shown track to the hovered video.
+
 ## [4.0.1] - 2026-11-29
 
 **A Windows version.** The same app now runs on Windows 10 and 11, as a replacement for Mountain's Base Camp; there it is called **Alpenglow** (a setup and a portable zip, both unsigned). It drives the devices through the drivers Windows has; key actions, text and macros, volume and mute, now playing and the Spotify keys, music lighting, lock and sleep work there too. Settings > System can stop Mountain's Base Camp (its service is set to manual start) and give it back. Tested on one Windows 11 PC with an Everest Max, a Makalu 67 and a DisplayPad; the Everest 60, the MacroPad and the Makalu Max were not tested on Windows.

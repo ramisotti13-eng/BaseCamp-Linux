@@ -180,6 +180,9 @@ svg { display: block; }
 .hs .num { position: absolute; left: 10%; top: 6%; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000; opacity: .85; pointer-events: none; }
 .hs:hover .face { border-color: #8a93b2; }
 .hs.sel .face { border: 3px solid #fff; }
+.hs.droptarget .face { outline: 2px dashed var(--logo-blue-hi); outline-offset: 3px; }   /* a key dragged onto this one (swap) */
+.hotspots.dragging, .hotspots.dragging .hs { cursor: grabbing; }   /* while a key is dragged (swap) */
+.hs.dragsrc .face { opacity: .45; }
 .hs:focus-visible { outline: 2px solid var(--beak-hi); outline-offset: 1px; }
 .legend { display: flex; gap: 26px; color: var(--fg-dim); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; margin-top: 18px; flex-wrap: wrap; justify-content: center; flex: none; }
 .legend i { display: inline-block; width: 18px; height: 18px; vertical-align: -5px; margin-right: 8px; border-radius: 2px; }
@@ -247,6 +250,10 @@ select.field option, select.field optgroup { background: var(--card-2); color: v
 @media (prefers-reduced-motion: no-preference) { .toast { animation: tin .18s ease-out; } @keyframes tin { from { transform: translateY(8px); opacity: 0; } } }
 /* UI-5: settings area (macros, OBS, plugins, settings) */
 .main .panel + .panel { margin-top: 18px; }
+/* Under the gear every page starts at the left edge of its column and fills it (Features keeps its
+   readable width), like OBS and Remote access; a centred narrow page looked like another layout. */
+.main.setmain { align-items: stretch; }
+.main.setmain > .featpage { align-self: flex-start; }
 .pbody { padding-bottom: 2px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--fg-faint); flex: none; }
 .dot.big { width: 16px; height: 16px; }
@@ -281,6 +288,31 @@ select.field option, select.field optgroup { background: var(--card-2); color: v
 .msg.note { color: var(--fg-dim); justify-content: flex-start; }
 .pl-head { display: flex; align-items: center; gap: 10px; margin-top: 16px; color: var(--fg-dim); }
 .pl-desc { color: var(--fg-dim); margin: 14px 0 0; }
+/* A plugin's own page (plugin-page.js): blocks in a column, sections as quiet cards, rows side by side. */
+.pp-body { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.pp-h { margin: 6px 0 0; font-family: var(--font-head); font-style: italic; font-weight: 400; font-size: 18px; text-transform: uppercase; letter-spacing: .04em; }
+.pp-text { margin: 0; color: var(--fg); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pp-text.muted { color: var(--fg-dim); } .pp-text.ok { color: var(--ok); } .pp-text.warn { color: var(--beak); }
+.pp-text.err { color: var(--danger); } .pp-text.info { color: var(--logo-blue-hi); }
+.pp-status { display: flex; align-items: center; gap: 10px; color: var(--fg-dim); }
+.pp-section { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px; background: var(--card-2); }
+.pp-section .field { background: var(--card); }
+.pp-sect { color: var(--fg-faint); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-family: var(--font-head); font-style: italic; }
+.pp-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+.pp-row > .pp-ctl { flex: 1 1 180px; min-width: 0; }
+.pp-ctl.off { opacity: .6; }
+.pp-ctl .check { margin-top: 0; }
+.pp-ta { height: auto; padding: 10px 14px; resize: vertical; font: inherit; line-height: 1.45; }
+.pp-prog { display: flex; align-items: center; gap: 14px; }
+.pp-bar { flex: 1; height: 6px; background: var(--card-2); overflow: hidden; }
+.pp-bar > span { display: block; height: 100%; background: var(--logo-blue); transition: width .3s linear; }
+.pp-prog-t { color: var(--fg-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pp-img { display: block; width: auto; height: auto; object-fit: contain; background: var(--card-2); }
+.pp-hr { border: 0; border-top: 1px solid var(--line, rgba(255,255,255,.08)); margin: 0; width: 100%; }
+.pp-notes { margin-top: 18px; color: var(--fg-faint); font-size: 12px; }
+.pp-notes summary { cursor: pointer; }
+.pp-notes ul { margin: 6px 0 0; padding-left: 18px; }
+@media (prefers-reduced-motion: reduce) { .pp-bar > span { transition: none; } }
 .types { margin-left: auto; display: flex; gap: 6px; }
 .type { background: var(--card-3); color: var(--fg-dim); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; padding: 2px 8px; border-radius: 9px; }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 14px 0 0; }
@@ -453,6 +485,8 @@ svg.e60pic { width: 330px; height: auto; }
 .ie-stage { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; touch-action: none; user-select: none;
   background: repeating-conic-gradient(#2a2e3a 0% 25%, #20232c 0% 50%) 50% / 20px 20px; }
 .ie-canvas { position: absolute; }
+.ie-fill { position: absolute; background: #000; }
+.ie-fill[hidden] { display: none; }
 .ie-img { position: absolute; max-width: none; pointer-events: none; transform-origin: 50% 50%; }
 .ie-box { position: absolute; cursor: move; outline: 2px dashed #fff; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); touch-action: none; }
 .ie-box:focus-visible { outline: 2px solid var(--beak-hi); }
@@ -476,6 +510,8 @@ svg.e60pic { width: 330px; height: auto; }
 .ie-del { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.7); color: #fff; line-height: 1; opacity: 0; cursor: pointer; }
 .ie-cell:hover .ie-del, .ie-del:focus-visible { opacity: 1; }
 .ie-del:hover { background: var(--danger); }
+.ie-howto { margin-top: 8px; }
+.ie-wide .ie-body { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 760px) { .ie-body { grid-template-columns: minmax(0, 1fr); } }
 /* ── flat Everest keyboard (js/keyboard-flat.js) ─────────────────────────────── */
 .kbf { position: relative; width: 100%; container-type: inline-size; contain: layout paint; user-select: none; touch-action: none; margin: 6px auto 0; }
@@ -777,6 +813,9 @@ svg.e60pic { width: 330px; height: auto; }
 .setpic svg, .setpic img { display: block; width: 100%; height: auto; max-height: 190px; object-fit: contain; filter: drop-shadow(0 12px 18px rgba(0,0,0,.5)); user-select: none; }
 .setpic.mouse { padding-top: 26px; }
 .mkbox.setmk { height: min(430px, calc(100vh - 300px)); margin: 0; }
+/* The mouse fills its box like on the other Makalu pages: .setpic's caps are for the keyboards' pictures and
+   left the drawing small under a ring light drawn for the whole box. */
+.setpic .mkbox .mkpic { width: 100%; height: 100%; max-height: none; }
 .fwcard { margin: 6px 18px 18px; padding: 14px 16px; background: var(--card-2); border-left: 4px solid var(--logo-blue); }
 .fwcard .lab { margin-bottom: 4px; }
 .fwbig { font-family: var(--font-head); font-style: italic; font-size: 22px; font-variant-numeric: tabular-nums; }
@@ -856,7 +895,13 @@ svg.e60pic { width: 330px; height: auto; }
   .fsbar .badge.fsbadge { padding: 1px 6px; }
   .gridhint { margin-top: 2px; }
   .inspector .grid2 > .wide { grid-column: auto; }
+  /* Half a column is narrower than a picture row (thumbnail and three buttons): its buttons go
+     under each other instead of pushing the key panel wider than the window (two pictures with
+     a toggle key put both picture rows into half columns). */
+  .inspector .picrow { flex-wrap: wrap; row-gap: 6px; }
 }
+/* No cell of the key panel can make it wider than its column. */
+.inspector .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* After the 900 px block above, so it wins in the lowest windows. */
 @media (max-height: 760px) {
   .padbox:not(.em) { width: 285px; }
@@ -1077,6 +1122,12 @@ svg.e60pic { width: 330px; height: auto; }
 
 /* Home without a DisplayPad: the card that leads to the virtual pads. */
 .dev.vpcard .pic { height: 62cqh; right: 34px; bottom: -10px; }
+/* The pads there are, each a link to it, under the card's name. */
+.dev .vplinks { position: absolute; left: 58px; top: calc(var(--top) + 18px + clamp(34px, 21cqh, 50px)); z-index: 2; margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 2px; max-width: 45cqw; font-size: 14px; }
+.dev .vplinks a { color: var(--fg); text-decoration: none; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev .vplinks a:hover, .dev .vplinks a:focus-visible { color: var(--logo-blue); text-decoration: underline; }
+.dev .vplinks .more { color: var(--fg-dim); }
 
 /* Settings > Remote access (set-remote.js): the switch, the port with its error beside it, the two
    boxes with their lines; on the right "Pair a device" (QR code, code, addresses) or the devices. */

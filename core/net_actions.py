@@ -239,8 +239,9 @@ def keep_secrets(new, old):
     old = old if isinstance(old, dict) else {}
     out = _keep_one(new, old)
     out = dict(out)
-    if isinstance(out.get("double"), dict):
-        out["double"] = _keep_one(out["double"], old.get("double"))
+    for sub in ("double", "hold", "release", "toggle"):
+        if isinstance(out.get(sub), dict):
+            out[sub] = _keep_one(out[sub], old.get(sub))
     for chain in ("actions", "extra"):
         steps = out.get(chain)
         if isinstance(steps, list):
@@ -280,8 +281,9 @@ def blank_secrets(action):
         return dict(a, action=json.dumps(d, ensure_ascii=False))
 
     out = dict(one(action))
-    if isinstance(out.get("double"), dict):
-        out["double"] = one(out["double"])
+    for sub in ("double", "hold", "release", "toggle"):
+        if isinstance(out.get(sub), dict):
+            out[sub] = one(out[sub])
     for chain in ("actions", "extra"):
         if isinstance(out.get(chain), list):
             out[chain] = [one(s) if isinstance(s, dict) else s for s in out[chain]]

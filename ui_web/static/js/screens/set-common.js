@@ -32,7 +32,7 @@ export function frame(el, active, withList) {
       icon(tab.icon), tab.label(),
       tab.id === "plugins" && shell.state.plugins ? h("span", { class: "bdg inline", title: t(shell.state.plugins === 1 ? "plugin_updates_one" : "plugin_updates_many", { n: shell.state.plugins }) }, String(shell.state.plugins)) : null)));
   const col = withList ? h("section", { class: "col" }) : null;
-  const main = h("section", { class: "main" });
+  const main = h("section", { class: "main setmain" });
   const root = h("div", { class: "devpage" + (withList ? "" : " nocol") }, rail, col, main);
   el.append(root);
   return { root, col, main };

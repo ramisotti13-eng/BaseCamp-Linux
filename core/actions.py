@@ -37,6 +37,10 @@ What run() does, in the order it is checked (pinned by tools/test_actions.py):
     gdbus, pactl or xdg-open, each with a timeout); a problem goes to on_error.
  4f. scene with a value: core/scene_keys.py on a daemon thread (a profile switch or
     OpenRGB may be part of it); a scene that is gone goes to on_error.
+ 4g. audio_output with a value: core/audio_keys.py on a daemon thread (pactl);
+    an output that is not there goes to on_error.
+ 4h. media with a value: core/media_keys.py on a daemon thread (playerctl,
+    pactl); a problem goes to on_error.
  4e. openrgb with a value: core/openrgb/keys.py on a daemon thread (it talks to
     OpenRGB's SDK server, 2 s timeouts); a problem goes to on_error.
  7. shell and app run as a shell command, url and folder are opened, on the
@@ -61,7 +65,8 @@ log = logging.getLogger("basecamp.core.actions")
 
 #: Types the dispatcher knows itself, in no particular order.
 BUILTIN_TYPES = ("none", "obs", "macro", "keypress", "text",
-                 "shell", "app", "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene")
+                 "shell", "app", "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene",
+                 "audio_output", "media")
 #: The built-in types that start a program.
 LAUNCH_TYPES = ("shell", "app", "url", "folder")
 #: The types that talk to the network (core/net_actions.py).
@@ -231,6 +236,12 @@ class ActionDispatcher:
         if type_id == "scene" and value:
             self._spawn(self._run_scene, value, on_error)
             return "scene"
+        if type_id == "audio_output" and value:
+            self._spawn(self._run_audio, value, on_error)
+            return "audio_output"
+        if type_id == "media" and value:
+            self._spawn(self._run_media, value, on_error)
+            return "media"
         handler = self.plugin_handler(type_id)
         if handler:
             self._spawn(handler, value)
@@ -287,6 +298,43 @@ class ActionDispatcher:
                 on_error(message)
             except Exception:
                 log.exception("the profile error callback failed")
+
+    def _run_audio(self, value, on_error):
+        """A "Sound output" key (core/audio_keys.py), on a thread of its own:
+        pactl takes a moment. An output that is not there is reported."""
+        from core import audio_keys
+        try:
+            audio_keys.run(value)
+            return
+        except audio_keys.AudioKeyError as e:
+            message = str(e)
+        except Exception as e:             # a bug must not stay silent
+            log.exception("sound output action crashed")
+            message = str(e)
+        log.warning("sound output action failed: %s", message)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("on_error of the sound output action failed")
+
+    def _run_media(self, value, on_error):
+        """A "Media" key (core/media_keys.py), on a thread of its own."""
+        from core import media_keys
+        try:
+            media_keys.run(value)
+            return
+        except media_keys.MediaKeyError as e:
+            message = str(e)
+        except Exception as e:             # a bug must not stay silent
+            log.exception("media action crashed")
+            message = str(e)
+        log.warning("media action failed: %s", message)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("on_error of the media action failed")
 
     def _run_scene(self, value, on_error):
         """A "Scene" key, on a thread of its own. A scene that no longer

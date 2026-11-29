@@ -42,7 +42,7 @@ NUM_KEYS = mp.NUM_KEYS
 #: Action types this device offers: the DisplayPad's minus everything that
 #: needs a screen or a page (no image, no page switch, no key redefinition).
 ACTION_TYPES = ["none", "shell", "url", "folder", "app", "obs", "macro",
-                "keypress", "text"]
+                "keypress", "text", "audio_output", "media"]
 
 #: Which controls an effect reads: (speed, colour 1, colour 2, direction).
 #: Sending a colour to an effect that ignores it is harmless, but offering a

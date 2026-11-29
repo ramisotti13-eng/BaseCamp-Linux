@@ -27,7 +27,7 @@ export const ROUTES = [
   { re: /^displaypad\/profile$/, tab: "displaypad", load: () => import("./screens/dp-profiles.js") },
   { re: /^displaypad\/keys$/, tab: "displaypad", need: "pads", load: () => import("./screens/dp-keys.js") },
   { re: /^displaypad\/settings$/, tab: "displaypad", need: "pads", load: () => import("./screens/dp-settings.js") },
-  { re: /^displaypad\/pads$/, tab: "displaypad", need: "pads", load: () => import("./screens/vp-pads.js") },
+  { re: /^displaypad\/pads(?:\/(p[0-9a-f]{8}))?$/, tab: "displaypad", need: "pads", load: () => import("./screens/vp-pads.js") },   // a pad from the home card
   { re: /^makalu\/profile$/, tab: "makalu67", load: () => import("./screens/mk-profiles.js") },
   { re: /^makalu\/buttons$/, tab: "makalu67", load: () => import("./screens/mk-buttons.js") },
   { re: /^makalu\/lighting$/, tab: "makalu67", load: () => import("./screens/mk-lighting.js") },
@@ -129,6 +129,13 @@ async function navigate() {
   if (hit.route.feature && !features.on(hit.route.feature)) {
     current = { mod: {}, ...hit };
     renderNav();
+    if (hit.route.gear) {
+      // Under the gear the settings rail stays, as on every other settings page.
+      let common = null;
+      try { common = await import("./screens/set-common.js"); } catch (e) { console.error(e); }
+      if (my !== token) return;
+      if (common) { common.frame(view, path().split("/")[1], false).main.append(featureOff(hit.route)); return; }
+    }
     view.append(featureOff(hit.route));
     return;
   }

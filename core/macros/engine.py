@@ -122,6 +122,8 @@ def run_step(inj, atype, value, stop_event=None, wait=False):
         openrgb_step(value)
     elif atype == "scene":
         scene_step(value)
+    elif atype == "audio_output":
+        audio_step(value)
 
 
 def profile_step(value):
@@ -153,6 +155,16 @@ def scene_step(value):
         scene_keys.run(value)
     except Exception as e:                                       # noqa: BLE001
         print("[Macro] scene step failed: %s" % e)
+
+
+def audio_step(value):
+    """A "Sound output" step (core/audio_keys.py), on the macro's own thread.
+    An output that is not there is printed and does not stop the macro."""
+    from core import audio_keys
+    try:
+        audio_keys.run(value)
+    except Exception as e:                                       # noqa: BLE001
+        print("[Macro] sound output step failed: %s" % e)
 
 
 def openrgb_step(value):

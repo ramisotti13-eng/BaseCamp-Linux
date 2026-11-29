@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alpenglow (formerly BaseCamp Linux): multi-device hub GUI.
+"""BaseCamp Linux (Alpenglow on Windows, core/brand.py): multi-device hub GUI.
 
 The entry point of every start (the AppImage imports it through
 appentry.py). Since 4.0 run() opens the web interface (ui_web/). The
@@ -135,7 +135,7 @@ def _make_device_registry(core):
 
 # ── Version ────────────────────────────────────────────────────────────────────
 
-APP_VERSION = "4.0.1"
+APP_VERSION = "4.1.2"
 
 #: Why the web interface could not start, when run() started this one in its
 #: place (None otherwise). The window says so once per version.

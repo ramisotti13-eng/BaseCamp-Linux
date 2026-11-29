@@ -14,6 +14,7 @@ Everest Max, or run background services.
 3. [Manifest (plugin.json)](#manifest)
 4. [Plugin Types](#plugin-types)
    - [Panel Plugin](#panel-plugin)
+   - [Plugin Pages (the window)](#plugin-pages)
    - [Action Plugin](#action-plugin)
    - [Service Plugin](#service-plugin)
    - [Combined Plugins](#combined-plugins)
@@ -56,11 +57,13 @@ port) can use it later. For plugin authors this is almost invisible.
 - `from shared.plugins import PluginManager` still works; the code now lives
   in `core/plugins.py` and `shared/plugins.py` re-exports it.
 
-**Panel plugins stay CustomTkinter-only for now.** `create_panel()` returns a
-`CTkFrame`, which only the CustomTkinter interface can show. A web interface
-will not show panel plugins until a toolkit-neutral panel API exists. Write
-the logic of such a plugin as a service or action plugin and keep the panel a
-thin view of it, and it will be easy to give it another front end. A plugin
+**Panels and pages.** `create_panel()` returns a `CTkFrame`, which only the
+classic interface can show. For the window (the default since 4.0) a plugin
+describes a [page](#plugin-pages) instead: `page()` returns a list of blocks
+(text, switches, sliders, fields, buttons, pictures) and the window draws
+them with its own controls. A plugin can have both; each interface shows the
+one it can. Write the logic of such a plugin as a service or action plugin
+and keep the panel and the page thin views of it. A plugin
 that needs no widgets should not import `customtkinter` at all; today it is
 harmless, but it ties the plugin to that toolkit.
 
@@ -237,6 +240,89 @@ class Plugin:
 The `parent` argument is the app's panel area (a `CTkFrame`). Your frame will
 be shown/hidden automatically when the user clicks the switcher button.
 
+### Plugin Pages
+
+A plugin's own page in the window, under **Settings > Plugins** when the
+plugin is selected. No toolkit: the plugin says *what* is on the page as a
+list of blocks (plain dicts), the window draws them with its own controls,
+and hands changes back. The classic interface keeps `create_panel()`.
+
+```python
+class Plugin:
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.cfg = ctx.load_plugin_config("my_lights") or {"on": True, "level": 60}
+
+    def page(self):
+        """The whole page, asked whenever the window shows it or you call
+        ctx.refresh_page(). Return quickly (it is waited for 2 s at most)."""
+        return [
+            {"type": "status", "text": "Bridge connected", "tone": "ok"},
+            {"type": "section", "title": "Kitchen", "blocks": [
+                {"type": "toggle", "key": "on", "label": "On", "value": self.cfg["on"]},
+                {"type": "slider", "key": "level", "label": "Brightness",
+                 "value": self.cfg["level"], "min": 0, "max": 100, "unit": "%"},
+            ]},
+            {"type": "button", "key": "pair", "label": "Pair the bridge", "style": "primary"},
+        ]
+
+    def on_page(self, key, value):
+        """A control changed (value) or a button was pressed (value None).
+        Return a text to show it as a short message, or None."""
+        if key == "pair":
+            threading.Thread(target=self._pair, daemon=True).start()
+            return "Press the button on the bridge"
+        self.cfg[key] = value
+        self.ctx.save_plugin_config("my_lights", self.cfg)
+```
+
+After `on_page()` returns, the window asks `page()` again by itself. When
+something changes on your side (a status, a value from a device, a new cover
+picture), call `ctx.refresh_page("<your plugin id>")`; it is cheap, and the
+window only asks while your page is open. With the same blocks in the same
+order the window puts the new values in place, so a field someone is typing
+in or a slider being dragged keeps what is in it; a page with other blocks
+or keys is drawn anew.
+
+**Blocks.** Every block is a dict with a `"type"`. Controls also need a
+`"key"` (unique on the page, it comes back in `on_page`) and usually a
+`"label"`; they may have `"hint"` (a line under them) and `"disabled": True`.
+
+| type | fields | `on_page` value |
+|---|---|---|
+| `heading` | `text` | |
+| `text` | `text`, `tone` | |
+| `status` | `text`, `tone` (a coloured dot) | |
+| `progress` | `value` 0 to 1, `text` | |
+| `image` | `image` (a PIL image), or `path` (a file), or `src` (an image data URL); `alt`, `size` (px, up to 320) | |
+| `divider` | | |
+| `field` | `value`, `kind` (`text`, `password`, `number` with `min`, `max`, `step`), `placeholder` | str, or a number for `number` |
+| `textarea` | `value`, `rows`, `placeholder` | str |
+| `toggle` | `value` (bool) | bool |
+| `slider` | `value`, `min`, `max`, `step`, `unit` | number |
+| `select` | `value`, `options` (`[{"value", "label"}]` or plain strings) | one of the option values |
+| `color` | `value` (`#rrggbb`) | `#rrggbb` |
+| `button` | `style` (`primary`, `danger`), `confirm` (a question asked first) | None |
+| `section` | `title`, `blocks` (a card around them) | |
+| `row` | `blocks` (side by side, wrapping) | |
+
+`tone` is one of `muted`, `ok`, `warn`, `err`, `info`. Fields and text areas
+send when they lose focus or on Enter; a slider when it is let go.
+
+**What the window checks.** It draws only these types and puts every text
+into the page as text (no HTML). Long texts are cut, numbers are put into
+their `min`..`max`, a value that is not one of a select's options or not a
+colour is refused before `on_page()` sees it, and at most 400 blocks nested
+4 deep are shown. Pictures are scaled down to 320 px. What was left out is
+listed under the page as notes for you. If `page()` raises or takes longer
+than 2 s, the page shows the error and a button to try again; an `on_page()`
+that takes longer goes on in the background (call `ctx.refresh_page()` when
+it is done). Both run on a thread of their own, like action handlers, so the
+[thread safety](#thread-safety) rules apply.
+
+A phone with the whole menu (Settings > Remote access) can use plugin pages
+too; a phone with the pads only cannot.
+
 ### Action Plugin
 
 Registers new button action types that appear in the DisplayPad (K1-K12) and
@@ -382,6 +468,9 @@ ctx.schedule(1000, lambda: print("1 second later"))
 # Schedule a repeating callback (returns a cancel function)
 cancel = ctx.schedule_repeat(5000, my_update_function)
 # Later: cancel() to stop
+
+# Your page in the window should be asked again (see Plugin Pages)
+ctx.refresh_page("my_id")
 ```
 
 **All GUI updates must happen on the main thread.** If your code runs in a
@@ -522,6 +611,32 @@ When a plugin action type is assigned to a button and no image is set, the
 DisplayPad panel automatically shows a small preview tile with the action
 label and a blue border. This lets users see at a glance which buttons have
 plugin actions assigned.
+
+**One picture over several keys (4.1.0):**
+
+When your action type sits on keys that form a rectangle of the 6 x 2 grid
+(two keys or more), you can draw one picture over all of them, the gaps
+between the keys included. Now Playing does this for its cover.
+
+```python
+keys = [0, 1, 6, 7]                                  # a 2x2 block
+size = self.ctx.displaypad_area_size(keys)           # (w, h), or None if not a block
+if size:
+    img = Image.new("RGB", size, (20, 20, 40))
+    for (x, y, w, h) in self.ctx.displaypad_area_windows(keys):
+        pass                                         # each key's window in img: put text inside these
+    self.ctx.push_displaypad_area(keys, img)         # True when taken
+# later: self.ctx.clear_displaypad_area(keys)        # the keys show their own pictures again
+```
+
+The picture runs 12 px past the outer keys, since the keys are lenses that
+show a little of the panel around them; the gaps between keys are hidden
+behind the pad's frame, so readable text belongs inside the windows. Only
+what changed since the last picture is sent, so redrawing a small part (a
+scrolling title, a progress bar) is cheap. The area covers the keys until
+the page changes or you clear it; after a page upload it is sent again by
+itself. Not on a pad turned by 90 or 270 degrees (`push_displaypad_area`
+returns False).
 
 ### Virtual pads (optional)
 

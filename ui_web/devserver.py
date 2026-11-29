@@ -106,6 +106,11 @@ def serve_static(handler, root, rel):
     ctype = _TYPES.get(ext) or mimetypes.guess_type(full)[0] or "application/octet-stream"
     with open(full, "rb") as f:
         body = f.read()
+    if ext in (".html", ".webmanifest"):
+        # The pages and the phone app's manifest say "Alpenglow"; Linux is called BaseCamp Linux
+        # (core/brand.py named()).
+        from core import brand
+        body = brand.named(body.decode("utf-8")).encode("utf-8")
     send(handler, 200, body=body, ctype=ctype)
 
 

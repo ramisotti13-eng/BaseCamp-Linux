@@ -102,14 +102,18 @@ class PanelSource:
     def duration(self, i):
         return self._durations[i % self.count]
 
-    def frame(self, i=0, rotation=0):
-        if not self.animated and self._still is not None and not rotation:
-            return self._still
+    def image(self, i=0, rotation=0):
+        """Frame i as an RGB picture of the panel's size, turned."""
         self._img.seek(i % self.count)
         im = ImageOps.fit(self._img.convert("RGB"), (PANEL_W, PANEL_H), Image.LANCZOS)
         if rotation % 360 == 180:       # the panel is wide: only a half turn makes sense
             im = im.rotate(180)
-        out = _bgr(im)
+        return im
+
+    def frame(self, i=0, rotation=0):
+        if not self.animated and self._still is not None and not rotation:
+            return self._still
+        out = _bgr(self.image(i, rotation))
         if not self.animated and not rotation:
             self._still = out
         return out

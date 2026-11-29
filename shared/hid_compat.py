@@ -30,6 +30,10 @@ except ImportError:                                   # pragma: no cover
     hid = None
     HID_AVAILABLE = False
 
+#: The hidapi that was really imported: a test that puts a stand-in into `hid`
+#: must get the stand-in's answers, never Windows' own device list.
+_INSTALLED_HID = hid
+
 
 # "not given" and "given as None" are different answers here: the second is a
 # test, or a caller that already found there is no module, asking what happens
@@ -137,6 +141,17 @@ def open_path(path, module=_UNSET):
     what is wrong instead of an AttributeError from deep inside a driver.
     """
     module = hid if module is _UNSET else module
+    if module is _INSTALLED_HID and module is not None:
+        # The DisplayPad on Windows: hidapi reads its strings when opening it and
+        # it does not answer them, 10 s with the interpreter lock held
+        # (core/platform/hid_dev_win.py). Windows opens it directly instead.
+        try:
+            from core.platform import hid_dev_win
+            direct = hid_dev_win.wanted(path)
+        except Exception:
+            direct = False
+        if direct:
+            return HidDevice(hid_dev_win.WinHidDevice(_as_path(path)), "hid.Device")
     kind = flavour(module)
     if kind == "hid.Device":
         return HidDevice(module.Device(path=_as_path(path)), kind)
@@ -152,8 +167,20 @@ def open_path(path, module=_UNSET):
 
 
 def enumerate(vid=0, pid=0, module=_UNSET):
-    """List HID interfaces. Both flavours spell this the same way."""
+    """List HID interfaces. Both flavours spell this the same way.
+
+    On Windows the installed hidapi is not asked: it reads every matching
+    device's strings, and a busy DisplayPad lets each read wait 5 s (a
+    minute per call). core/platform/hid_enum_win.py gives the same
+    entries from what Windows knows without the device."""
     module = hid if module is _UNSET else module
     if module is None:
         return []
+    if module is _INSTALLED_HID and module is not None:
+        try:
+            from core.platform import hid_enum_win
+            if hid_enum_win.USED:
+                return hid_enum_win.enumerate(vid, pid)
+        except Exception:
+            pass                       # hidapi's own way, slow or not
     return list(module.enumerate(vid, pid))

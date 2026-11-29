@@ -7,6 +7,10 @@ import { h, icon, clear, toast, makeScope } from "../ui.js";
 import { colorField, rangeRow, segmented, field, toHex } from "../rgbkit.js";
 import { frame, statusBar, padPhoto, drawPad, errText } from "./mp-common.js";
 
+// The same effect signs as the other devices' effect lists (symbols in index.html).
+const MP_FX_ICON = { static: "sun", breathing: "breath", wave: "wave", tornado: "tornado", matrix: "matrix", yeti: "paw",
+  reactive_a: "bolt", reactive_b: "bolt", reactive_c: "bolt", custom: "brush", off: "bulb-off" };
+
 let scope = null;
 
 const DIRECTION_KEYS = { wave: ["mp_dir_right", "mp_dir_left", "mp_dir_down", "mp_dir_up"], tornado: ["mp_dir_cw", "mp_dir_ccw"] };
@@ -50,7 +54,7 @@ export async function mount(el) {
       const on = S.L.effect === e.id;
       rows.append(h("div", { class: "row" + (on ? " on" : "") },
         h("button", { class: "pick", type: "button", "aria-pressed": on ? "true" : "false", "data-f": "fx-" + e.id, onclick: () => choose(e.id) },
-          h("div", { class: "tile rgbfx" }, icon(e.key === "custom" ? "keys" : "shape")),
+          h("div", { class: "tile rgbfx", "aria-hidden": "true" }, icon(MP_FX_ICON[e.key] || "bulb")),
           h("div", { class: "txt" }, h("div", { class: "nm h" }, effectLabel(e.id))))));
     }
     col.append(rows);

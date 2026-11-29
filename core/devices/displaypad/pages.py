@@ -35,6 +35,7 @@ from shared.config import (
     _load_displaypad_page_timeouts, _save_displaypad_page_timeouts,
     _load_displaypad_page_names, _save_displaypad_page_names,
     _create_displaypad_page, _rename_displaypad_page, _delete_displaypad_page,
+    _load_displaypad_page_hints, _save_displaypad_page_hints,
 )
 from core.devices.displaypad import images as dpi
 from core.devices.displaypad.actions import LIVE_TYPES
@@ -152,11 +153,7 @@ class PageModel:
                 print(f"[DisplayPad] ignoring non-path image for key {k}: {v!r}")
                 self.images[k] = self.blank_icon
         self.gif_frames = {}
-        for k, path in self.images.items():
-            if path and os.path.exists(path) and path.lower().endswith('.gif'):
-                frames = dpi.load_gif_frames(path, self.key_text(0, int(k)))
-                if frames:
-                    self.gif_frames[int(k)] = frames
+        self.load_gif_frames()
 
         # Inject navigation icons for 'page'/'back' buttons on the start page.
         self.inject_page_icons(0)
@@ -193,12 +190,121 @@ class PageModel:
             return d
         return None
 
+    # ── Hold, release, repeat (plan beyond K2, phase 1 item 2) ───────────────
+    HOLD_MS_DEFAULT = 500
+    HOLD_MS_RANGE = (250, 3000)
+    REPEAT_MS_RANGE = (50, 2000)
+
+    def get_hold_action(self, idx):
+        """The 'hold' action dict for button idx on the current page (with
+        "ms", clamped), or None: held that long, the key runs it instead of
+        its press."""
+        d = self.get_action_dict(idx).get("hold")
+        if isinstance(d, dict) and d.get("type", "none") not in ("none", ""):
+            out = dict(d)
+            lo, hi = self.HOLD_MS_RANGE
+            try:
+                ms = int(d.get("ms") or self.HOLD_MS_DEFAULT)
+            except (TypeError, ValueError):
+                ms = self.HOLD_MS_DEFAULT
+            out["ms"] = max(lo, min(hi, ms))
+            return out
+        return None
+
+    def get_release_action(self, idx):
+        """The 'release' action dict for button idx, or None: it runs when
+        the key is let go."""
+        d = self.get_action_dict(idx).get("release")
+        if isinstance(d, dict) and d.get("type", "none") not in ("none", ""):
+            return d
+        return None
+
+    def get_repeat_ms(self, idx):
+        """How often the press repeats while the key is held, or None."""
+        d = self.get_action_dict(idx).get("repeat")
+        if not isinstance(d, dict):
+            return None
+        try:
+            ms = int(d.get("every") or 0)
+        except (TypeError, ValueError):
+            return None
+        if ms <= 0:
+            return None
+        lo, hi = self.REPEAT_MS_RANGE
+        return max(lo, min(hi, ms))
+
+    # ── Toggle keys: two states, two actions, two pictures ───────────────────
+    # A key with a "toggle" entry {type, action, image?, on?} has a second
+    # state. State A is the key's own action and picture, state B the
+    # toggle's action and its picture (the key's own when it has none). A
+    # press runs the action of the state the key is in and flips it; "on"
+    # (stored only while true) says state B is the one now. Such a key has no
+    # double press, hold, release or repeat. A second action of type "page"
+    # is not taken (it would need the page target bookkeeping).
+
+    def get_toggle_action(self, idx, page=None):
+        """The 'toggle' dict of button idx on `page` (the current page when
+        None), or None for a key with one state. Its type may be "none" (the
+        second state only shows its picture); a "page" type reads as none."""
+        d = self.get_action_dict(idx, page).get("toggle")
+        if isinstance(d, dict) and isinstance(d.get("type"), str):
+            if d["type"] in ("page", "back", ""):
+                d = dict(d, type="none", action="")
+            return d
+        return None
+
+    def toggle_on(self, idx, page=None):
+        """True while toggle key idx is in its second state."""
+        t = self.get_toggle_action(idx, page)
+        return bool(t and t.get("on"))
+
+    def shown_image(self, idx, path=None, page=None):
+        """The picture key idx of `page` puts on the pad: a toggle key in its
+        second state shows the toggle's picture when it has one that exists;
+        every other key `path` (the page's map entry when None)."""
+        page = self.current_page if page is None else page
+        if path is None:
+            imgs = self.images if page == self.current_page else self.page_images.get(page, {})
+            path = imgs.get(str(idx))
+        t = self.get_toggle_action(idx, page)
+        if t and t.get("on"):
+            second = t.get("image")
+            if isinstance(second, str) and second and os.path.exists(second):
+                return second
+        return path
+
+    def flip_toggle(self, idx):
+        """Flip toggle key idx of the page on the pad to its other state and
+        store that with the page. Returns True when it is now in its second
+        state, False in its first, None when it is no toggle key."""
+        page = self.current_page
+        actions = self.page_actions.get(page)
+        if not actions or not 0 <= idx < len(actions) or self.get_toggle_action(idx) is None:
+            return None
+        entry = dict(actions[idx])
+        tog = dict(entry["toggle"])
+        on = not tog.get("on")
+        if on:
+            tog["on"] = True
+        else:
+            tog.pop("on", None)
+        entry["toggle"] = tog
+        actions[idx] = entry
+        if page == 0:
+            _save_displaypad_actions(actions)
+        else:
+            self.sync_live_images(page)
+            self.save_sub_pages()
+        return on
+
     def is_double_key(self, k):
         """Cheap check used by the key listener to pick a per-key debounce: a
         double-click key needs a short anti-bounce so a deliberate second tap
         isn't swallowed by the normal debounce (issue #47)."""
         acts = self.page_actions.get(self.current_page)
         if acts and k < len(acts) and isinstance(acts[k], dict):
+            if self.get_toggle_action(k) is not None:
+                return False             # a toggle key has no double press
             d = acts[k].get("double")
             return isinstance(d, dict) and d.get("type", "none") not in ("none", "")
         return False
@@ -742,7 +848,8 @@ class PageModel:
     # ── Saving a key ──────────────────────────────────────────────────────────
 
     def save_page_action(self, page, idx, btype, action, extra=None,
-                         target=None, icon=None, double=None):
+                         target=None, icon=None, double=None, hold=None,
+                         release=None, repeat=None, toggle=None):
         """Save one button's action and persist it.
 
         `extra`  — optional secondary "also on press" chain (issue #16/#17);
@@ -753,6 +860,14 @@ class PageModel:
         `double` — optional double-click action dict (issue #47). None preserves
                    any existing one (so runtime set_key edits don't wipe it); a
                    dict sets it; a dict with type 'none' clears it.
+        `hold`, `release` — the same for the action held long ({type, action,
+                   ms}) and the one on letting go ({type, action}).
+        `repeat` — {"every": ms} repeats the press while the key is held;
+                   {"every": 0} clears it; None preserves.
+        `toggle`: the second state of a toggle key ({type, action, image?}).
+                   None preserves it; a dict with a "type" sets it (the state
+                   the key is in stays); anything else (False, {}) clears it.
+                   A toggle key keeps no double, hold, release or repeat.
 
         The editor always switches to the page being edited first, so
         `page == current_page` and `images` is this page's live map. Returns
@@ -778,6 +893,39 @@ class PageModel:
                 entry["double"] = od
         elif isinstance(double, dict) and double.get("type", "none") not in ("none", ""):
             entry["double"] = double
+        # Hold and release (dicts like double), repeat ({"every": ms}).
+        for name, given in (("hold", hold), ("release", release)):
+            if given is None:
+                od = old.get(name)
+                if isinstance(od, dict) and od.get("type", "none") not in ("none", ""):
+                    entry[name] = od
+            elif isinstance(given, dict) and given.get("type", "none") not in ("none", ""):
+                entry[name] = dict(given)
+        if repeat is None:
+            if isinstance(old.get("repeat"), dict) and old["repeat"].get("every"):
+                entry["repeat"] = old["repeat"]
+        elif isinstance(repeat, dict) and repeat.get("every"):
+            entry["repeat"] = {"every": int(repeat["every"])}
+        if "hold" in entry and "repeat" in entry:
+            del entry["repeat"]          # held long means the hold action, not repeats
+        # The second state of a toggle key: None = preserve, dict = set.
+        ot = old.get("toggle")
+        if toggle is None:
+            if isinstance(ot, dict) and isinstance(ot.get("type"), str):
+                entry["toggle"] = ot
+        elif isinstance(toggle, dict) and isinstance(toggle.get("type"), str):
+            tog = {"type": toggle["type"], "action": toggle.get("action", "")}
+            if tog["type"] in ("page", "back", ""):
+                tog = {"type": "none", "action": ""}
+            pic = toggle.get("image")
+            if isinstance(pic, str) and pic:
+                tog["image"] = pic
+            if isinstance(ot, dict) and ot.get("on"):
+                tog["on"] = True
+            entry["toggle"] = tog
+        if "toggle" in entry:
+            for name in ("double", "hold", "release", "repeat"):
+                entry.pop(name, None)
 
         # ── 'page' action: resolve/allocate target + custom icon ──────────────
         if btype == "page":
@@ -860,6 +1008,54 @@ class PageModel:
         else:
             self.save_sub_pages()
         return SaveResult(is_current, label_drawn)
+
+    def swap_keys(self, page, a, b):
+        """Two keys of `page` change places: their actions (with the text
+        over the picture, the double press and the rest), their pictures (the
+        icons they carry, never a plugin's frame) and their hints. Stored the
+        way save_page_action stores. Returns a SaveResult."""
+        is_current = (page == self.current_page)
+        if a == b:
+            return SaveResult(is_current, False)
+        actions = self.page_actions.setdefault(page, [dict(x) for x in DEFAULT_ACTIONS])
+        while len(actions) <= max(a, b):
+            actions.append({"type": "none", "action": ""})
+        imgs = self.images if is_current else self.page_images.setdefault(page, {})
+        icons = self.icons_restored(page, imgs)
+        ia, ib = icons.get(str(a)), icons.get(str(b))
+        actions[a], actions[b] = actions[b], actions[a]
+        for idx, icon in ((a, ib), (b, ia)):
+            imgs[str(idx)] = icon or self.blank_icon
+            self.take_key_back(page, idx)
+            if is_current:
+                self.fullscreen_group.discard(idx)
+                path = self.shown_image(idx, imgs[str(idx)])
+                frames = (dpi.load_gif_frames(path, self.key_text(page, idx))
+                          if path and path.lower().endswith(".gif") and os.path.exists(path) else None)
+                if frames:
+                    self.gif_frames[idx] = frames
+                else:
+                    self.gif_frames.pop(idx, None)
+        try:
+            hints = _load_displaypad_page_hints(page)["keys"]
+            ha, hb = hints.pop(str(a), None), hints.pop(str(b), None)
+            if hb:
+                hints[str(a)] = hb
+            if ha:
+                hints[str(b)] = ha
+            if ha or hb:
+                _save_displaypad_page_hints(page, keys=hints)
+        except Exception:
+            pass
+        if is_current:
+            self.sync_live_images(page)
+        if page == 0:
+            _save_displaypad_actions(actions)
+            _save_displaypad_buttons(
+                self.persistable_images(0, self.page_images.get(0, {})))
+        else:
+            self.save_sub_pages()
+        return SaveResult(is_current, False)
 
     # ── Plugin frames are not key icons ───────────────────────────────────────
     # A plugin paints a key by writing its frame straight into the live image
@@ -1100,16 +1296,22 @@ class PageModel:
         self.fill_blanks()
 
         # Load GIF frames for new page
-        for k, path in self.images.items():
-            if path and os.path.exists(path) and path.lower().endswith('.gif'):
-                frames = dpi.load_gif_frames(path, self.key_text(page_num, int(k)))
-                if frames:
-                    self.gif_frames[int(k)] = frames
+        self.load_gif_frames()
 
         # Restore fullscreen GIF if any
         fs = self.page_fullscreen.get(page_num)
         if fs and os.path.exists(fs):
             self.panel_path = fs      # one picture over the whole panel (service: set_fullscreen)
+
+    def load_gif_frames(self):
+        """The GIF frames of every key of the page on the pad that shows a
+        GIF (a toggle key's second picture when it is in that state)."""
+        for k, path in self.images.items():
+            path = self.shown_image(int(k), path)
+            if path and os.path.exists(path) and path.lower().endswith('.gif'):
+                frames = dpi.load_gif_frames(path, self.key_text(self.current_page, int(k)))
+                if frames:
+                    self.gif_frames[int(k)] = frames
 
     def fill_blanks(self):
         """Every key without a picture gets the blank one, so the pad does not
@@ -1157,11 +1359,7 @@ class PageModel:
         if page == self.current_page and self.fullscreen_group:
             self.fullscreen_group = set()
             self.gif_frames = {}
-            for k, path in self.images.items():
-                if path and os.path.exists(path) and path.lower().endswith('.gif'):
-                    frames = dpi.load_gif_frames(path, self.key_text(page, int(k)))
-                    if frames:
-                        self.gif_frames[int(k)] = frames
+            self.load_gif_frames()
         if had:
             if page == 0:
                 _clear_displaypad_fullscreen()
@@ -1175,6 +1373,7 @@ class PageModel:
         self.images[str(key_index)] = path
         self.take_key_back(self.current_page, key_index)
         self.persist_images()
+        path = self.shown_image(key_index, path)    # a toggle key's second picture
         frames = (dpi.load_gif_frames(path, self.key_text(self.current_page, key_index))
                   if path.lower().endswith('.gif') else None)
         if frames:
@@ -1237,8 +1436,11 @@ class PageModel:
     def upload_set(self):
         """{key: path or None} the pad is to be sent for the page on it: every
         key with a picture that exists, and the keys of a fullscreen GIF."""
-        assigned = {int(k): v for k, v in self.images.items()
-                    if v and os.path.exists(v)}
+        assigned = {}
+        for k, v in self.images.items():
+            v = self.shown_image(int(k), v)     # a toggle key in its second state
+            if v and os.path.exists(v):
+                assigned[int(k)] = v
         # Include gif_frames keys not in images (fullscreen GIF loaded without individual paths)
         for k in self.gif_frames:
             if k not in assigned:
@@ -1297,7 +1499,7 @@ class PageModel:
             if tiles:
                 frames = self._with_text(page, idx, tiles[idx])
         else:
-            path = self.images.get(str(idx))
+            path = self.shown_image(idx)
             if path and os.path.exists(path) and path.lower().endswith('.gif'):
                 frames = dpi.load_gif_frames(path, self.key_text(page, idx))
         if frames:
@@ -1310,7 +1512,7 @@ class PageModel:
         """A key of the page on the pad as a still tile with its text: its
         picture, or black when it has none."""
         cfg = self.key_text(self.current_page, idx)
-        path = self.images.get(str(idx))
+        path = self.shown_image(idx)
         if path and os.path.exists(path):
             return dpi.image_to_bgr(path, rotation, cfg)
         return dpi.rotate_bgr(dpi.blank_bgr_with_text(cfg), rotation)

@@ -55,6 +55,7 @@ import time
 from core.commands import CommandError
 from core.service import Service
 from core.devices.displaypad import images as dpi
+from core.devices.displaypad import panel_anim
 from core.devices.displaypad import library as dplib
 from core.devices.displaypad import protocol
 from core.devices.displaypad.actions import (
@@ -114,12 +115,14 @@ class DisplayPadService(Service):
         self.runner.flash_error = self._flash_error
         self.runner.live_key = self._live_key
         self.runner.status_toggle = self._status_press
+        self.runner.toggled = self._toggle_shown
         # A page given to Bitfocus Companion (core/companion) is drawn and
         # pressed by Companion; see the section "Pages given to Companion".
         self.model.given = self.given_page
         self._keys_held = set()         # keys seen down (by the thread holding the pad)
         self._leave_handle = None       # holding key 1 of a given page leaves it
         self._flashing = set()          # keys showing the red tile (or being put back)
+        self._own_frames = {}           # key -> handle: a toggle key's own picture is queued
         self._own_actions = None
 
         # Hooks an interface fills in (attach_host).
@@ -135,6 +138,7 @@ class DisplayPadService(Service):
         # upload starts, as the entry it came from always was.
         self.min_ms = str(_load_displaypad_min_ms())
         self.min_frame_ms = 50
+        self.gif_blend = False      # fade between GIF frames (panel_anim.blend), not offered yet
 
         # Session state. Plain flags, read by the workers without a lock and
         # set on the scheduler before an upload is scheduled (see the module
@@ -143,7 +147,7 @@ class DisplayPadService(Service):
         self.animating = False
         self.startup_busy = False  # the start-up picture is being written
         self._upload_deferred = False   # a start_upload waits for the running worker
-        self.panel_shown = False   # the panel holds a fullscreen picture (its gaps need blanking)
+        self.panel_shown = False   # the panel holds a fullscreen picture or an area (its gaps need blanking)
         # Set by a page switch while it waits for the device worker to yield
         # the pad; cleared in _finish(), or where a switch has nothing to send.
         self.page_switch_waiting = False
@@ -214,7 +218,16 @@ class DisplayPadService(Service):
                               on_screen=self._power_screen,
                               on_change=self._power_changed, live=self.live,
                               events=session_events, now=now,
-                              res_path=self.model.res_path)
+                              res_path=self.model.res_path, on_saver=self._power_saver)
+        self.saver_path = None        # the screensaver over the whole panel (power.py), or None
+        # Pictures plugins put over a block of keys (push_area): (page, keys) ->
+        # (rect, picture); `area_dirty` those not on the pad yet, with the part
+        # that changed (a box in the picture, None for all of it). The plugin worker
+        # writes them; a page upload overwrites the key windows, so it marks
+        # the page's areas dirty again when it is done.
+        self.areas = {}
+        self.area_dirty = {}
+        self._area_lock = threading.Lock()
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -329,6 +342,7 @@ class DisplayPadService(Service):
             "press_key": self._cmd_press_key,
             "set_action": self._cmd_set_action,
             "set_image": self._cmd_set_image,
+            "swap_keys": self._cmd_swap_keys,
             "set_key_text": self._cmd_set_key_text,
             "fonts": self._cmd_fonts,
             "library": self.library,
@@ -350,6 +364,7 @@ class DisplayPadService(Service):
             "power": self._cmd_power,
             "set_auto_off": self._cmd_set_auto_off,
             "set_lock_screen": self._cmd_set_lock_screen,
+            "set_screensaver": self._cmd_set_screensaver,
             "preview_lock_screen": self._cmd_preview_lock_screen,
             "startup_logo": self._cmd_startup_logo,
             "set_startup_picture": self._cmd_set_startup_picture,
@@ -491,6 +506,8 @@ class DisplayPadService(Service):
             return {"page": p, "fullscreen": fs,
                     "panel": self.panel_geometry() if fs else None, "keys": [
                 {"idx": i, "image": imgs.get(str(i)),
+                 # what the pad shows: a toggle key's second picture in that state
+                 "shown": self.model.shown_image(i, imgs.get(str(i)), p),
                  "action": self.model.get_action_dict(i, p),
                  "text": self.model.key_text(p, i),
                  "hint": hints.get(str(i), "")} for i in range(NUM_KEYS)]}
@@ -504,15 +521,22 @@ class DisplayPadService(Service):
         self._on_scheduler(self._key_pressed, self._key_arg(key), bool(remote))
 
     def _cmd_set_action(self, key, type="none", action="", page=None, extra=None,
-                        target=None, icon=None, double=None, hint=None):
+                        target=None, icon=None, double=None, hint=None, hold=None,
+                        release=None, repeat=None, toggle=None):
         """One key's action. `hint` (the few words the page's box shows for
-        the key, #93) is stored with it when given; None leaves it alone."""
+        the key, #93) is stored with it when given; None leaves it alone.
+        `toggle` ({type, action, image?}, or false to remove it) gives the
+        key a second state (PageModel.save_page_action)."""
+        if isinstance(toggle, dict) and toggle.get("image") not in (None, ""):
+            toggle = dict(toggle, image=self._picture_arg(toggle["image"]))
+
         def run():
             p, k = self._page_arg(page), self._key_arg(key)
             if hint is not None:
                 self.set_key_hint(p, k, str(hint))
             self.save_page_action(p, k, type, action, extra, target=target,
-                                  icon=icon, double=double)
+                                  icon=icon, double=double, hold=hold, release=release,
+                                  repeat=repeat, toggle=toggle)
         self._on_scheduler(run)
 
     # `idx` is the name the web interface's plan gives the key; `key` is the
@@ -730,6 +754,10 @@ class DisplayPadService(Service):
             if isinstance(rec.get("buttons"), dict):
                 paths.extend(rec["buttons"].values())
             paths.append(rec.get("fullscreen"))
+            for a in rec.get("actions") or []:
+                tog = a.get("toggle") if isinstance(a, dict) else None
+                if isinstance(tog, dict):
+                    paths.append(tog.get("image"))     # a toggle key's second picture
         try:
             with open(os.path.join(folder, "displaypad_power.json"), encoding="utf-8") as f:
                 paths.append(((json.load(f) or {}).get("lock") or {}).get("picture"))
@@ -1141,6 +1169,42 @@ class DisplayPadService(Service):
         if self.device_present or self.uploading:
             self.upload_queue.put((idx, bgr, None, page))
 
+    OWN_FRAME_MS = 2000
+
+    def _toggle_shown(self, idx):
+        """Toggle key `idx` of the page on the pad flipped (ActionRunner):
+        the picture of its new state goes up, that key alone (the way a red
+        tile is put back), and the interfaces hear of the key's new state."""
+        page = self.model.current_page
+        self.publish("key_changed", page=page, idx=idx, origin="toggle")
+        if self.screen_tiles is not None or self.given_page():
+            return              # the lock screen or Companion holds the pad
+        if idx in self.live.specs:
+            self.live.last.pop(idx, None)       # a live key draws itself
+            self.live.refresh()
+            return
+        if self.model.panel_path:
+            return              # one picture covers the panel, the keys' are not seen
+        frames = self.model.refresh_key_frames(idx)
+        if frames or self.animating:
+            self.start_upload()                 # a GIF: the page goes up whole
+            return
+        try:
+            bgr = self.model.still_bgr(idx, self.rotation)
+        except Exception as e:
+            print(f"[DisplayPad] key {idx + 1}: cannot draw it ({e})", flush=True)
+            return
+        if self.uploading:
+            self.start_upload()     # its worker read the page when it started
+            return
+        if self.device_present:
+            old = self._own_frames.pop(idx, None)
+            if old is not None:
+                self.app.scheduler.cancel(old)
+            self._own_frames[idx] = self.app.scheduler.call_later(
+                self.OWN_FRAME_MS, self._own_frames.pop, idx, None)
+            self.upload_queue.put((idx, bgr, None, page))
+
     def _power_dark(self, dark):
         self._write_brightness(self._shown_brightness())
 
@@ -1161,6 +1225,14 @@ class DisplayPadService(Service):
             print(f"[DisplayPad] lock screen: {e}", flush=True)
             return
         self.screen_tiles = tiles
+        if self.animating:
+            self.stop_animation()       # its worker gives the pad up for ours
+        self.start_upload()
+
+    def _power_saver(self, path):
+        """The screensaver's picture over the whole panel, or (None) the page
+        back. A page's own fullscreen picture waits under it."""
+        self.saver_path = path
         if self.animating:
             self.stop_animation()       # its worker gives the pad up for ours
         self.start_upload()
@@ -1205,6 +1277,29 @@ class DisplayPadService(Service):
             if hours not in (12, 24):
                 raise CommandError("%s: hours is 12 or 24" % cmd)
         return mode, picture, hours
+
+    def _cmd_set_screensaver(self, enabled=None, seconds=None, picture=None):
+        """After `seconds` without a key press, `picture` (a still or a GIF)
+        over the whole panel until the next press (power.py)."""
+        if picture not in (None, ""):
+            try:
+                picture = self._picture_arg(picture)
+            except CommandError as e:
+                raise CommandError(str(e).replace("set_image", "set_screensaver")) from None
+        if seconds is not None:
+            try:
+                seconds = int(float(seconds))
+            except (TypeError, ValueError):
+                raise CommandError("set_screensaver: seconds are a number") from None
+            if seconds < 5:
+                raise CommandError("set_screensaver: at least five seconds")
+
+        def run():
+            if enabled and not (picture or self.power.settings["screensaver"]["picture"]):
+                raise CommandError("set_screensaver: a picture is needed")
+            self.power.set_screensaver(enabled, seconds, picture)
+            return self.power.state()
+        return self._on_scheduler(run)
 
     def _cmd_set_lock_screen(self, mode=None, picture=None, hours=None):
         """What the pad shows while the session is locked or the computer
@@ -1356,7 +1451,7 @@ class DisplayPadService(Service):
         for idx in range(NUM_KEYS):
             self.drop_foreign_frame(idx, owned)
         assigned = self.model.upload_set()
-        panel = self.model.panel_path
+        panel = self.saver_path or self.model.panel_path
         _dbg(f"[DBG upload] page={self.model.current_page} uploading assigned={assigned}")
         if not assigned and not panel:
             if self.device_present:
@@ -1426,7 +1521,9 @@ class DisplayPadService(Service):
         if self.given_page():
             self._given_press(idx, remote)
             return
-        self.runner.key_pressed(idx)
+        # A phone reports no release: its press is a tap (hold, repeat and
+        # release cannot wait for one).
+        self.runner.key_pressed(idx, releases=not remote)
 
     def _track_keys(self, pkt, downs):
         """Note the keys that went down in key packet `pkt` and report the
@@ -1441,7 +1538,9 @@ class DisplayPadService(Service):
             self.app.scheduler.call_soon(self._key_released, k)
 
     def _key_released(self, idx):
-        """A key went up on the pad (on the scheduler). Only Companion cares."""
+        """A key went up on the pad (on the scheduler): the key's hold,
+        repeat and release (ActionRunner.key_released), and Companion."""
+        self.runner.key_released(idx)
         if idx == 0 and self._leave_handle is not None:
             self.app.scheduler.cancel(self._leave_handle)
             self._leave_handle = None
@@ -1486,7 +1585,7 @@ class DisplayPadService(Service):
             # A fullscreen page is one write to the whole panel, the gaps
             # between the keys included; a page without one blanks the panel
             # first if the last page left a picture there.
-            panel_path = None if screen else self.model.panel_path
+            panel_path = None if screen else (self.saver_path or self.model.panel_path)
             if panel_path:
                 self._run_panel(usb_dev, hid_dev, panel_path, rot)
                 self.app.scheduler.call_soon(self._finish, True, "", threading.current_thread())
@@ -1596,6 +1695,12 @@ class DisplayPadService(Service):
                             break
                         if qpage is not None and qpage != self.model.current_page:
                             continue   # drawn for a page we already left (#70)
+                        if bgr is None and not new_frames:
+                            # a wake-up for the areas: written here, between GIF frames
+                            for rect, abgr in self._areas_to_write(self.model.plugin_key_slots()):
+                                self.transport.upload_panel(usb_dev, hid_dev, *rect, abgr)
+                                self.panel_shown = True   # the gaps hold it: the next page blanks them
+                            continue
                         _allowed = self.model.plugin_key_slots()
                         if (not new_frames and _allowed is not None
                                 and qi not in _allowed):
@@ -1645,36 +1750,71 @@ class DisplayPadService(Service):
             self.usb_lock.release()
 
     def _run_panel(self, usb_dev, hid_dev, path, rot):
-        """Write a fullscreen picture to the panel; a GIF goes on frame after
-        frame until the animation is stopped. Presses on the pad meanwhile
-        run their keys' actions as usual."""
+        """Write a fullscreen picture to the panel; a GIF goes on until the
+        animation is stopped. Presses on the pad meanwhile run their keys'
+        actions as usual.
+
+        A GIF (core/devices/displaypad/panel_anim.py): frames are made once
+        and kept, each frame writes only the parts of the panel that differ
+        from what it shows, and the frame written is the one due by the
+        clock, so a GIF too heavy for the pad leaves frames out and keeps its
+        speed instead of playing slower. min_frame_ms still bounds how often
+        a frame is written. With gif_blend (off; to be tried on the pad), the
+        time left before the next frame fades towards it in BLEND_STEPS steps
+        when the pad has the time."""
         full = (0, 0, protocol.PANEL_W - 1, protocol.PANEL_H - 1)
         src = dpi.PanelSource(path)
         try:
-            t0 = time.monotonic()
             self.publish("upload_progress", key=0, n=1, total=1)
-            self.transport.upload_panel(usb_dev, hid_dev, *full, src.frame(0, rot))
+            if not src.animated:
+                self.transport.upload_panel(usb_dev, hid_dev, *full, src.frame(0, rot))
+                self.panel_shown = True
+                self._write_pending_brightness(hid_dev)
+                return
+            frames = panel_anim.FrameCache(src, rot)
+            durations = [max(src.duration(i), self.min_frame_ms) for i in range(src.count)]
+            first = frames.get(0)
+            self.transport.upload_panel(usb_dev, hid_dev, *full, panel_anim.rect_bgr(first, full))
+            shown = first.copy()
             self.panel_shown = True
             self._write_pending_brightness(hid_dev)
-            if not src.animated:
-                return
             self.publish("animating", count=NUM_KEYS)
             events = []
             edges = protocol.KeyEdgeDecoder()
-            i = 0
+            start = time.monotonic()
+            last = 0
+            blended = 0.0
             while not self.anim_stop.is_set():
-                wait = max(0, max(src.duration(i), self.min_frame_ms) / 1000.0
-                           - (time.monotonic() - t0))
-                if wait > 0:
-                    self.anim_stop.wait(timeout=wait)
-                if self.anim_stop.is_set():
-                    break
-                i = (i + 1) % src.count
-                t0 = time.monotonic()
-                self.transport.upload_panel(usb_dev, hid_dev, *full, src.frame(i, rot), events)
+                i, until_next = panel_anim.frame_at(durations, (time.monotonic() - start) * 1000.0)
+                if i == last:
+                    step = panel_anim.blend_step(durations[i], until_next) if self.gif_blend else None
+                    if step is not None and step > blended:
+                        # Time to spare: one more step of the fade to the next frame.
+                        mid = panel_anim.blend(frames.get(i), frames.get(i + 1), step)
+                        rects = panel_anim.plan(shown, mid)
+                        if panel_anim.cost_ms(rects) < until_next:
+                            for rect in rects:
+                                self.transport.upload_panel(usb_dev, hid_dev, *rect,
+                                                            panel_anim.rect_bgr(mid, rect), events)
+                            panel_anim.apply(shown, mid, rects)
+                        blended = step
+                        continue
+                    self.anim_stop.wait(timeout=max(0.001, min(until_next, panel_anim.BLEND_TICK_MS)
+                                                    if self.gif_blend else until_next) / 1000.0)
+                    continue
+                blended = 0.0
+                target = frames.get(i)
+                rects = panel_anim.plan(shown, target)
+                for rect in rects:
+                    self.transport.upload_panel(usb_dev, hid_dev, *rect,
+                                                panel_anim.rect_bgr(target, rect), events)
+                panel_anim.apply(shown, target, rects)
+                last = i
                 for evt in events:
-                    for ki in edges.feed(evt):
+                    downs = edges.feed(evt)
+                    for ki in downs:
                         self.app.scheduler.call_soon(self._key_pressed, ki)
+                    self._track_keys(evt, downs)     # releases too (hold, repeat)
                 events.clear()
                 self._write_pending_brightness(hid_dev)
         finally:
@@ -1722,6 +1862,8 @@ class DisplayPadService(Service):
             # Any plugin images that queued up while this upload held the device
             # get picked up by the persistent plugin worker on its next poll
             # (at most 0.2s later): nothing to kick off explicitly here anymore.
+        if success:
+            self._areas_again()             # the page overwrote the key windows
         self.publish("upload_finished", ok=bool(success), error=str(err or ""))
 
     # ── The pad coming and going ──────────────────────────────────────────────
@@ -1822,6 +1964,96 @@ class DisplayPadService(Service):
         self.publish("device_disconnected", busy=self.busy)
 
     # ── Widget frames ─────────────────────────────────────────────────────────
+
+    def push_area(self, keys, pil_image):
+        """A picture over a block of keys of the page on the pad (a whole
+        rectangle of the grid, two keys or more), the gaps between them
+        included (protocol.keys_rect; plan beyond K2, phase 1 item 5). Any
+        size, cut to the block. Thread-safe. True when it was taken; False for
+        keys that are not a block, a pad turned 90 or 270 degrees, or a page
+        given to Companion."""
+        rect = protocol.keys_rect(keys, protocol.AREA_BLEED)
+        if rect is None or len(set(keys)) < 2 or self.given_page():
+            return False
+        rot = self.rotation % 360
+        if rot not in (0, 180):
+            return False
+        from PIL import Image, ImageOps
+        l, t, r, b = rect
+        img = ImageOps.fit(pil_image.convert("RGB"), (r - l + 1, b - t + 1), Image.LANCZOS)
+        if rot == 180:
+            img = img.rotate(180)
+        page = self.model.current_page
+        key = (page, tuple(sorted(set(int(k) for k in keys))))
+        for k in key[1]:
+            self.model.mark_plugin_frame(k)
+        with self._area_lock:
+            for other in [a for a in self.areas if a[0] == page and a != key and set(a[1]) & set(key[1])]:
+                self.areas.pop(other, None)          # an area it overlaps is gone
+                self.area_dirty.pop(other, None)
+            prev = self.areas.get(key)
+            changed = None
+            if prev is not None and prev[0] == rect and prev[1].size == img.size:
+                from PIL import ImageChops
+                changed = ImageChops.difference(prev[1], img).getbbox()
+                if changed is None:
+                    return True                    # the same picture: nothing to send
+            self.areas[key] = (rect, img)
+            if key in self.area_dirty:
+                old = self.area_dirty[key]
+                changed = None if (old is None or changed is None) else (
+                    min(old[0], changed[0]), min(old[1], changed[1]),
+                    max(old[2], changed[2]), max(old[3], changed[3]))
+            # Only the part that changed goes out (a scrolling title is a strip).
+            self.area_dirty[key] = changed
+        self.publish("area_frame", keys=list(key[1]))
+        if not (self.device_present or self.animating or self.uploading):
+            return True
+        self.upload_queue.put((key[1][0], None, None, page))     # wakes the plugin worker
+        return True
+
+    def clear_area(self, keys):
+        """Forget the picture over this block (the keys show their own
+        pictures again with the next page upload)."""
+        key = (self.model.current_page, tuple(sorted(set(int(k) for k in keys))))
+        with self._area_lock:
+            had = self.areas.pop(key, None)
+            self.area_dirty.pop(key, None)
+        if had is not None:
+            self.app.scheduler.call_soon(self.start_upload)
+
+    def _areas_to_write(self, allowed):
+        """(rect, bgr) of the dirty areas of the page on the pad whose keys
+        are all plugin keys there; they are clean after this."""
+        page = self.model.current_page
+        out = []
+        with self._area_lock:
+            for key in sorted(self.area_dirty):
+                if key[0] != page:
+                    continue
+                if allowed is not None and not all(k in allowed for k in key[1]):
+                    continue
+                box = self.area_dirty.pop(key)
+                if key not in self.areas:
+                    continue
+                rect, img = self.areas[key]
+                if box is None:
+                    out.append((rect, img.tobytes("raw", "BGR")))
+                else:
+                    x0, y0, x1, y1 = box
+                    out.append(((rect[0] + x0, rect[1] + y0, rect[0] + x1 - 1, rect[1] + y1 - 1),
+                                img.crop(box).tobytes("raw", "BGR")))
+        return out
+
+    def _areas_again(self):
+        """After a page upload: the page's areas go on the pad again."""
+        page = self.model.current_page
+        with self._area_lock:
+            mine = [k for k in self.areas if k[0] == page]
+            for k in mine:
+                self.area_dirty[k] = None          # the whole picture again
+        if mine and self.device_present:
+            self.upload_queue.put((mine[0][1][0], None, None, page))
 
     def push_plugin_image(self, key_index, pil_image):
         """Upload a PIL image (any size) to key `key_index` (0-11). Thread-safe;
@@ -2048,16 +2280,30 @@ class DisplayPadService(Service):
                 _dbg(f"[DBG drain] dropping stale frame for key {ki} "
                      f"(page {page}, now {self.model.current_page})")
                 continue
-            if allowed is not None and ki not in allowed and ki not in self._flashing:
+            if bgr is None:
+                continue   # a wake-up for the areas (push_area), written below
+            if (allowed is not None and ki not in allowed and ki not in self._flashing
+                    and ki not in self._own_frames):
                 _dbg(f"[DBG drain] dropping frame for key {ki}: no plugin "
                      f"action on it on page {self.model.current_page}")
                 continue
             latest[ki] = bgr
-        if not latest:
+        areas = self._areas_to_write(allowed) if self.screen_tiles is None else []
+        if not latest and not areas:
             return
         key_events = []
+        area_keys = {k for (page, keys) in list(self.areas) for k in keys
+                     if page == self.model.current_page}
         for ki, bgr in sorted(latest.items()):
+            if ki in area_keys:
+                continue   # under a picture over several keys
             self.transport.upload_button(usb_dev, hid_dev, ki, bgr, key_events)
+        for rect, bgr in areas:
+            self.transport.upload_panel(usb_dev, hid_dev, *rect, bgr, key_events)
+            # The picture is in the gaps between the keys too, which a page
+            # upload does not write: the next page blanks the panel first
+            # (ren saw Now Playing behind the keys of Main).
+            self.panel_shown = True
         self._dispatch_plugin_key_events(key_events)
 
     def _dispatch_plugin_key_events(self, events):
@@ -2262,12 +2508,17 @@ class DisplayPadService(Service):
     # ── Pages: keys ───────────────────────────────────────────────────────────
 
     def save_page_action(self, page, idx, btype, action, extra=None,
-                         target=None, icon=None, double=None, origin=None):
+                         target=None, icon=None, double=None, origin=None,
+                         hold=None, release=None, repeat=None, toggle=None):
         """Save one key's action (PageModel.save_page_action says what each
         argument does), send the page on the pad again if it was that page,
         and bring its widget services in line. Returns the SaveResult."""
         res = self.model.save_page_action(page, idx, btype, action, extra,
-                                          target=target, icon=icon, double=double)
+                                          target=target, icon=icon, double=double,
+                                          hold=hold, release=release, repeat=repeat,
+                                          toggle=toggle)
+        if res.current and toggle is not None:
+            self.model.refresh_key_frames(idx)   # a toggle key's picture may be another now
         # Only the visible page drives the device upload. A label drawn for a
         # key of a sub-page on the pad asks for one of its own, as it did.
         # Booked even while an upload or a GIF runs: its worker read the
@@ -2278,6 +2529,21 @@ class DisplayPadService(Service):
             self.schedule_service_sync()
         self.publish("key_changed", page=page, idx=idx, origin=origin)
         return res
+
+    def _cmd_swap_keys(self, a, b, page=None):
+        """Two keys of a page change places (dragged onto each other in the
+        window): actions, pictures, texts and hints."""
+        def run():
+            p = self._page_arg(page)
+            ka, kb = self._key_arg(a), self._key_arg(b)
+            res = self.model.swap_keys(p, ka, kb)
+            if res.current:
+                self.app.scheduler.call_later(200, self.start_upload)
+                self.schedule_service_sync()
+            for k in (ka, kb):
+                self.publish("key_changed", page=p, idx=k, origin=None)
+            return {"page": p, "swapped": [ka, kb]}
+        return self._on_scheduler(run)
 
     def apply_set_key(self, action_json, host_idx):
         """Redefine a key in response to a 'set_key' action (issue #18)."""
@@ -2294,7 +2560,8 @@ class DisplayPadService(Service):
         if self.animating:
             try:
                 bgr = None if frames else dpi.image_to_bgr(
-                    path, 0, self.model.key_text(self.model.current_page, key_index))
+                    self.model.shown_image(key_index, path), 0,
+                    self.model.key_text(self.model.current_page, key_index))
             except Exception as e:
                 print(f"[DisplayPad] key {key_index + 1}: cannot read {path!r} ({e})")
             else:
@@ -2404,6 +2671,10 @@ class DisplayPadService(Service):
         "openrgb": {"kind": "openrgb", "hint_key": "action_type_openrgb_hint"},
         # Scene (core/scene_keys.py): the value is JSON too.
         "scene": {"kind": "scene", "hint_key": "action_type_scene_hint"},
+        # Sound output (core/audio_keys.py): JSON too.
+        "audio_output": {"kind": "audio_output", "hint_key": "action_type_audio_output_hint"},
+        # Media (core/media_keys.py): picked from a list.
+        "media": {"kind": "select", "hint_key": "action_type_media_hint"},
     }
 
     def _plugin_manager(self):
@@ -2429,6 +2700,9 @@ class DisplayPadService(Service):
         if type_id == "page":
             return [{"value": self.model.page_name(p), "label": self.model.page_name(p),
                      "id": p} for p in self.model.available_pages()]
+        if type_id == "media":
+            from core import media_keys
+            return media_keys.options(self.model.translate)
         if type_id == "pc_info":
             return [{"value": n, "label": self.model.translate("dp_pcinfo_" + n)}
                     for n in self.live.pc_info_names()]
@@ -2509,6 +2783,10 @@ class DisplayPadService(Service):
                     for a in list(acts or []):
                         if isinstance(a, dict) and isinstance(a.get("icon"), str):
                             out.add(a["icon"])
+                        tog = a.get("toggle") if isinstance(a, dict) else None
+                        if isinstance(tog, dict) and isinstance(tog.get("image"), str) \
+                                and tog["image"]:
+                            out.add(tog["image"])     # a toggle key's second picture
                 return out
             except RuntimeError:
                 continue
@@ -2518,7 +2796,8 @@ class DisplayPadService(Service):
         """Blank one key of the page on the pad: picture and action."""
         self.model.clear_key_image(idx)
         self.model.set_key_text(self.model.current_page, idx, None)
-        self.save_page_action(self.model.current_page, idx, "none", "", origin=origin)
+        self.save_page_action(self.model.current_page, idx, "none", "", origin=origin,
+                              toggle=False)
         self.start_upload()
 
     def clear_page(self, origin=None):

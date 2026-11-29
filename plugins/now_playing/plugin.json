@@ -1,7 +1,7 @@
 {
   "id": "now_playing",
   "name": "Now Playing",
-  "version": "1.4.0",
+  "version": "1.7.0",
   "author": "Alpenglow",
   "description": "Shows what's playing in your browser (YouTube, Spotify, etc.) via MPRIS (Windows: the media session)",
   "help": "Assign the 'Now Playing (Play/Pause)' action to a DisplayPad button via the Actions dialog. The plugin auto-detects which button it's on and pushes live album art. Requires playerctl (sudo dnf/apt install playerctl).",

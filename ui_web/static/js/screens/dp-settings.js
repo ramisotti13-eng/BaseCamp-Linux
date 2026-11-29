@@ -57,6 +57,33 @@ export async function mount(el) {
   aoOn.addEventListener("change", saveAutoOff);
   fields.forEach((f) => f.addEventListener("change", saveAutoOff));
 
+  // ── screensaver: a picture or GIF over the whole panel after a while without a key press ──
+  const ssOn = h("input", { type: "checkbox", id: "set-ss" });
+  const ssMin = h("input", { class: "field", id: "set-ss-min", type: "number", min: 1, max: 600, step: 1, style: "width:7em" });
+  const ssName = h("span", { class: "help", style: "margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, "");
+  const ssPick = h("button", { class: "btn", type: "button" }, t("dp_saver_pick"));
+  const SS = { enabled: false, seconds: 300, picture: null };
+  const pickSaver = async () => {
+    const p = await bc.pickFile({ title: t("dp_saver_pick"), kind: "image" });
+    if (!p) return false;
+    const r = await save("set_screensaver", { picture: p, enabled: true });
+    return !!r.ok;
+  };
+  ssPick.addEventListener("click", pickSaver);
+  ssOn.addEventListener("change", async () => {
+    if (ssOn.checked && !SS.picture) {
+      if (!(await pickSaver())) ssOn.checked = false;      // nothing picked: stays off
+      return;
+    }
+    const r = await save("set_screensaver", { enabled: ssOn.checked });
+    if (!r.ok) ssOn.checked = SS.enabled;
+  });
+  ssMin.addEventListener("change", () => {
+    const m = Math.max(1, Math.min(600, Math.floor(Number(ssMin.value) || 0)));
+    ssMin.value = m;
+    save("set_screensaver", { seconds: m * 60 });
+  });
+
   // ── lock screen and sleep ─────────────────────────────────────────────────
   const lockSel = h("select", { class: "field", id: "set-lock" }, LOCK_MODES.map((m) => h("option", { value: m }, t("dp_lock_" + m))));
   const lockHours = h("select", { class: "field", id: "set-lock-hours", "aria-label": t("dp_clock_hours") },
@@ -105,6 +132,13 @@ export async function mount(el) {
     if (!fields.includes(document.activeElement)) {
       const s = Number(ao.seconds) || 0;
       [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].forEach((v, i) => { fields[i].value = v; });
+    }
+    if (p.screensaver) {
+      Object.assign(SS, p.screensaver);
+      ssOn.checked = !!SS.enabled;
+      if (document.activeElement !== ssMin) ssMin.value = Math.max(1, Math.round((Number(SS.seconds) || 300) / 60));
+      ssName.textContent = SS.picture ? SS.picture.split(/[\\/]/).pop() : t("dp_saver_no_picture");
+      ssName.title = SS.picture || "";
     }
     lockSel.value = p.lock.mode;
     lockHours.value = String(p.lock.hours || 24);
@@ -181,7 +215,14 @@ export async function mount(el) {
       h("div", { class: "wide" },
         h("label", { class: "check", style: "margin:0 0 10px" }, aoOn, h("span", null, t("dp_auto_off_label"))),
         h("div", { style: "display:flex;gap:12px;flex-wrap:wrap" }, aoH, aoM, aoS),
-        h("div", { class: "help" }, t("dp_auto_off_help"))))),
+        h("div", { class: "help" }, t("dp_auto_off_help"))),
+      h("div", { class: "wide" },
+        h("label", { class: "check", style: "margin:0 0 10px" }, ssOn, h("span", null, t("dp_saver_label"))),
+        h("div", { style: "display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap" },
+          h("div", { style: "display:flex;flex-direction:column;gap:6px" }, ssMin,
+            h("label", { class: "lab", for: "set-ss-min", style: "margin:0" }, t("dp_unit_minutes"))),
+          ssPick, h("div", { style: "align-self:center;min-width:0;max-width:100%" }, ssName)),
+        h("div", { class: "help" }, t("dp_saver_help"))))),
   h("div", { class: "panel" },
     h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", id: "dp-lock-panel", style: "margin:0;font-weight:400" }, t("dp_lock_title"))),
     h("div", { class: "grid2" },

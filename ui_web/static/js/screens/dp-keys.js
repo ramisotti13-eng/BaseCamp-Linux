@@ -10,6 +10,7 @@ import { openImageEditor } from "../image-editor.js";
 import { TEXT_FONTS_FALLBACK, textLayer, textButton } from "../key-text.js";
 import { takeEditRequest } from "../hold.js";
 import { FALLBACK_TYPES, parseTypes, typeLabel, actionForm } from "../key-action-form.js";
+import { copyKey, clip, onClip, pasteAction } from "../key-clipboard.js";
 
 const NUM_KEYS = 12;
 const MAIN_PAGE = 0;
@@ -22,6 +23,7 @@ export async function mount(el) {
   const S = {
     pages: [], current: 0, view: 0, keys: new Map(),   // page id -> [{idx, image, action}]
     types: FALLBACK_TYPES, sel: null, draft: null, dirty: false,
+    ready: false,                                      // the pages, keys and action types are loaded
     imgs: new Map(),                                   // "page:idx" -> {path, url}
     present: null, padPhoto: null,
     fs: new Map(),                                     // page id -> {kind: "gif"|"picture", path} (the page's fullscreen)
@@ -64,12 +66,22 @@ export async function mount(el) {
 
   const keyOf = (idx, page = S.view) => ((S.keys.get(page) || [])[idx]) || { idx, image: null, action: { type: "none", action: "" } };
   const assigned = (k) => !!(k.action && k.action.type && k.action.type !== "none");
+  // A key's second state (a toggle key) as set_action takes it: {type, action, image?}, or false for none.
+  const toggleOf = (a) => {
+    const g = a && a.toggle;
+    if (!g || typeof g !== "object" || typeof g.type !== "string") return false;
+    const out = { type: g.type, action: g.action || "" };
+    if (typeof g.image === "string" && g.image) out.image = g.image;
+    return out;
+  };
 
-  // pictures: fetched when the path changes (or forced by a key_frame event)
-  async function ensureImg(page, idx, force, size = 128) {
+  // pictures: fetched when the path changes (or forced by a key_frame event). The grid shows what the pad shows
+  // (`shown`: a toggle key's second picture while it is in that state); own: the key's own picture (the inspector).
+  async function ensureImg(page, idx, force, size = 128, own = false) {
     const k = keyOf(idx, page);
-    const id = page + ":" + idx;
-    const path = typeof k.image === "string" ? k.image : null;
+    const id = page + ":" + idx + (own ? ":own" : "");
+    const pick = own ? k.image : (typeof k.shown === "string" ? k.shown : k.image);
+    const path = typeof pick === "string" ? pick : null;
     const have = S.imgs.get(id);
     if (!path) { S.imgs.delete(id); return null; }
     if (have && have.path === path && !force) return have.url;
@@ -167,6 +179,44 @@ export async function mount(el) {
 
   // ── key grid: the picture (drawing or photo) with a layer of buttons over it ─────────
   // S.padPhoto = {url, rects} when an imported photo with a known hotspot table is in use.
+
+  // Dragging a key onto another swaps them. Pointer events, not the browser's drag and drop: pywebview's Qt
+  // window takes the drag events for dropped files, so a drag inside the page never arrived there (ren, in
+  // the app; it worked in Chrome). A move under 6 px stays a click.
+  let dragJustEnded = false;
+  function keyDrag(e, from, layer) {
+    if (bc.remote || e.button !== 0) return;
+    const src = e.currentTarget, x0 = e.clientX, y0 = e.clientY;
+    let active = false, over = null;
+    const under = (ev) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const b = el && el.closest(".hs");
+      return b && layer.contains(b) && Number(b.dataset.idx) !== from ? b : null;
+    };
+    const move = (ev) => {
+      if (!active && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      if (!active) { active = true; layer.classList.add("dragging"); src.classList.add("dragsrc"); }
+      const b = under(ev);
+      if (b !== over) { if (over) over.classList.remove("droptarget"); over = b; if (over) over.classList.add("droptarget"); }
+    };
+    const done = (ev, drop) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      layer.classList.remove("dragging"); src.classList.remove("dragsrc");
+      if (over) over.classList.remove("droptarget");
+      if (!active) return;
+      dragJustEnded = true;                       // the click that follows the release is not a selection
+      setTimeout(() => { dragJustEnded = false; }, 0);
+      if (drop && over) swapKeys(from, Number(over.dataset.idx));
+    };
+    const up = (ev) => done(ev, true);
+    const cancel = (ev) => done(ev, false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  }
+
   function renderPad() {
     const focusIdx = padHost.contains(document.activeElement) ? document.activeElement.getAttribute("data-idx") : null;
     const photoMode = !!S.padPhoto;
@@ -196,8 +246,10 @@ export async function mount(el) {
       const btn = h("button", { type: "button", class: "hs" + (on ? " assigned" : "") + (sel ? " sel" : "") + (photoMode ? " onphoto" : ""),
         "data-idx": i, "aria-label": label, "aria-pressed": sel ? "true" : "false",
         style: `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${hh * 100}%`,
-        onclick: () => selectKey(i), oncontextmenu: (e) => { e.preventDefault(); selectKey(i); } },
-        h("span", { class: "face" }, h("img", { alt: "", hidden: true }),
+        onclick: () => { if (!dragJustEnded) selectKey(i); }, oncontextmenu: (e) => { e.preventDefault(); selectKey(i); },
+        // Drag a key onto another: they change places (displaypad.swap_keys); see keyDrag.
+        draggable: "false", onpointerdown: (e) => keyDrag(e, i, layer) },
+        h("span", { class: "face" }, h("img", { alt: "", hidden: true, draggable: "false" }),
           // A page key without a picture of its own gets the pad's folder sign (the core draws the
           // real one when that page comes up); other keys show their type, short.
           on && k.action.type === "page" ? h("span", { class: "lbl lblicon" }, icon("folder")) : on ? h("span", { class: "lbl" }, typ.slice(0, 9)) : null,
@@ -296,16 +348,61 @@ export async function mount(el) {
   }
 
   async function selectKey(i) {
+    // Not before the keys and the action types are there: the editor showed "None" for a key clicked in
+    // the first moment, and Apply then overwrote its action.
+    if (!S.ready) return;
     if (S.sel !== i && S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
     S.sel = i; S.dirty = false; S.draft = makeDraft(keyOf(i));
     renderPad(); renderInspector();
+  }
+
+  async function swapKeys(a, b) {
+    if (S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
+    const r = await bc.call("displaypad.swap_keys", { a, b, page: S.view });
+    if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
+    toast(t("key_swapped", { a: a + 1, b: b + 1 }), "ok");
+    await loadKeys(S.view);
+    if (S.sel === a || S.sel === b) { S.sel = S.sel === a ? b : a; S.dirty = false; S.draft = makeDraft(keyOf(S.sel)); }
+    renderAll();
+  }
+
+  function copySelected(i) {
+    const k = keyOf(i);
+    copyKey({ kind: "dp", action: k.action, image: typeof k.image === "string" ? k.image : null, text: k.text });
+    toast(t("key_copied", { k: i + 1 }), "ok");
+  }
+
+  async function pasteOn(i) {
+    const c = clip();
+    const p = pasteAction(c, "dp");
+    if (p.error) return toast(t(p.error), "err");
+    if (S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
+    const a = p.action;
+    const params = { key: i, page: S.view, type: a.type || "none", action: a.action || "",
+      extra: Array.isArray(a.actions) ? a.actions : [], double: a.double || { type: "none", action: "" },
+      hold: a.hold || { type: "none", action: "" }, release: a.release || { type: "none", action: "" },
+      repeat: a.repeat || { every: 0 }, toggle: toggleOf(a) };
+    if (a.type === "page") {
+      const pg = S.pages.find((x) => x.name === a.target || x.id === a.target || x.name === a.action);
+      if (!pg) return toast(t("key_clip_page_gone"), "err");
+      params.target = pg.id;
+    }
+    let r = await bc.call("displaypad.set_action", params);
+    if (r.ok && c.image) r = await bc.call("displaypad.set_image", { idx: i, path: c.image, page: S.view });
+    if (r.ok && c.kind === "dp") r = await bc.call("displaypad.set_key_text", { key: i, page: S.view, text: c.text || null });
+    if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
+    toast(t("key_pasted", { k: i + 1 }), "ok");
+    S.dirty = false;
+    await loadKeys(S.view);
+    S.draft = makeDraft(keyOf(i));
+    renderAll();
   }
 
   async function clearKey(i) {
     if (!assigned(keyOf(i)) && typeof keyOf(i).image !== "string") return;
     const r = S.view === S.current
       ? await bc.call("displaypad.clear_key", { key: i })
-      : await bc.call("displaypad.set_action", { key: i, page: S.view, type: "none", action: "", double: { type: "none", action: "" } });
+      : await bc.call("displaypad.set_action", { key: i, page: S.view, type: "none", action: "", double: { type: "none", action: "" }, toggle: false });
     if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
     if (S.view !== S.current) await bc.call("displaypad.set_image", { idx: i, path: null, page: S.view });
     await loadKeys(S.view);
@@ -320,6 +417,7 @@ export async function mount(el) {
       hint: typeof k.hint === "string" ? k.hint : "",
       text: k.text && typeof k.text === "object" ? k.text : null,   // the text over the picture (saved by its own OK)
       image: undefined,            // undefined = unchanged, string = new file, null = cleared
+      timage: undefined,           // a toggle key's second picture: the same three
     };
   }
 
@@ -364,9 +462,33 @@ export async function mount(el) {
     }
     const i = S.sel, d = S.draft, k = keyOf(i);
     const touch = () => { S.dirty = true; };
+    // A toggle key's second picture (shown while the key is in its second state): a row of its own, there while
+    // "two states" is on. Without one the key keeps its own picture in both states.
+    const tthumb = h("div", { class: "thumb" });
+    const storedSecond = () => { const g = d.action && d.action.toggle; return g && typeof g.image === "string" && g.image ? g.image : null; };
+    const showSecond = async () => {
+      clear(tthumb);
+      const path = d.timage === undefined ? storedSecond() : d.timage;
+      const url = path ? await bc.image(path, 112) : null;
+      if (url && tthumb.isConnected) tthumb.append(h("img", { src: url, alt: "" }));
+    };
+    const secondRow = h("div", { class: "wide", hidden: true }, h("span", { class: "lab" }, t("dp_toggle_image")),
+      h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, tthumb),
+        h("button", { class: "btn", type: "button", onclick: async () => {
+          const cur = d.timage === undefined ? storedSecond() : d.timage;
+          const p = await openImageEditor({ target: "displaypad_key", current: cur || null });
+          if (p) { d.timage = p; touch(); showSecond(); }
+        } }, t("dp_insp_pick_image")),
+        h("button", { class: "btn", type: "button", onclick: async () => {
+          const picked = await pickFromLibrary();
+          const p = picked && await openImageEditor({ target: "displaypad_key", current: picked });
+          if (p) { d.timage = p; touch(); showSecond(); }
+        } }, t("dp_insp_from_library")),
+        h("button", { class: "btn", type: "button", onclick: () => { d.timage = null; touch(); showSecond(); } }, t("dp_insp_clear"))));
     // type, value, double press; the "also on press" chain stays as the core has it (no `extra`)
-    const form = actionForm({ types: S.types, value: d.action, pages: S.pages, onChange: () => { d.action = form.value(); touch(); },
-      onPicture: (path) => { d.image = path; touch(); showThumb(); } });
+    const form = actionForm({ types: S.types, value: d.action, pages: S.pages, triggers: !bc.remote, onChange: () => { d.action = form.value(); touch(); },
+      onPicture: (path) => { d.image = path; touch(); showThumb(); },
+      onToggle: (on) => { secondRow.hidden = !on; } });
 
     // picture
     const thumb = h("div", { class: "thumb" });
@@ -375,7 +497,7 @@ export async function mount(el) {
       let url = null;
       if (d.image === null) url = null;
       else if (typeof d.image === "string") url = await bc.image(d.image, 112);
-      else url = await ensureImg(S.view, i, false, 112);
+      else url = await ensureImg(S.view, i, false, 112, true);
       if (url && thumb.isConnected) thumb.append(h("img", { src: url, alt: "" }));
       if (thumb.isConnected) { const lay = textLayer(d.text); if (lay) thumb.append(lay); }
     };
@@ -413,6 +535,15 @@ export async function mount(el) {
       const params = { key: i, page: S.view, type: av.type, action: av.action, hint: d.hint };
       if (av.target !== undefined) params.target = av.target;
       params.double = av.double;
+      if (av.hold) { params.hold = av.hold; params.release = av.release; params.repeat = av.repeat; }
+      if (av.toggle !== undefined) {
+        params.toggle = av.toggle;
+        if (av.toggle) {
+          const pic = d.timage === undefined ? av.toggle.image : d.timage;
+          params.toggle = { type: av.toggle.type, action: av.toggle.action };
+          if (pic) params.toggle.image = pic;
+        }
+      }
       let r = await bc.call("displaypad.set_action", params);
       if (r.ok && d.image !== undefined) r = await bc.call("displaypad.set_image", { idx: i, path: d.image, page: S.view });
       apply.disabled = false;
@@ -428,12 +559,18 @@ export async function mount(el) {
     inspHost.append(h("div", { class: "inspector" },
       h("div", { class: "head" }, h("span", { class: "acc" }), h("h3", { class: "t h", style: "margin:0;font-weight:400" }, t("dp_key_title", { n: i + 1 })),
         // Apply beside "clear key" in the head: a row of its own under the fields needed scrolling.
-        h("div", { class: "headacts" }, h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key")), apply)),
+        h("div", { class: "headacts" },
+          h("button", { class: "btn", type: "button", title: t("key_copy_title"), onclick: () => copySelected(i) }, t("key_copy")),
+          h("button", { class: "btn", type: "button", title: t("key_paste_title"), disabled: !clip(), onclick: () => pasteOn(i) }, t("key_paste")),
+          h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key")), apply)),
       h("div", { class: "grid2" },
         form.el,
-        h("div", { class: "wide" }, h("label", { class: "lab", for: "ins-hint" }, t("dp_insp_hint")), hintIn),
-        h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")), h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), pickBtn, libBtn, clrBtn)))));
+        // The two pictures side by side when the window is low (a toggle key's second one), the hint after them.
+        h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")), h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), pickBtn, libBtn, clrBtn)),
+        secondRow,
+        h("div", { class: "wide" }, h("label", { class: "lab", for: "ins-hint" }, t("dp_insp_hint")), hintIn))));
     showThumb();
+    showSecond();
   }
 
   // ── photo (optional): used only when its source file has a hotspot table here ──────
@@ -498,6 +635,7 @@ export async function mount(el) {
   const [, tr] = await Promise.all([loadPages(), bc.call("displaypad.action_types"), loadCompanion()]);
   if (!scope.alive) return;
   S.types = parseTypes(tr);
+  S.ready = true;
   renderAll();
   // The phone's long press (remote.html): that page and key, if the page is still there.
   let want = null;

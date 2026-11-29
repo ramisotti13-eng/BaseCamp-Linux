@@ -39,7 +39,7 @@ export async function mount(el) {
       h("div", { class: "grid2" },
         row(t("e60_info_model"), st.model),
         row(t("e60_info_layout"), layoutName(st.model)),
-        row(t("e60_info_state"), present ? t("e60_connected") : t("home_not_connected"))),
+        row(t("e60_info_state"), present ? t("e60_connected") : t("e60_not_connected"))),
       h("p", { class: "help" }, t("e60_layout_help")),
       h("div", { class: "actions" }, reapply, again)), keyboardLayoutPanel("everest60", scope));
   }

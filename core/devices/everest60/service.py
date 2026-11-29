@@ -276,9 +276,12 @@ class Everest60Service(PresetCommands, Service):
         return {"color": list(self._side["color"]),
                 "brightness": self._side["brightness"]}
 
-    def set_side_ring(self, color=None, brightness=None):
+    def set_side_ring(self, color=None, brightness=None, key_color=None):
         """Light the 44 side LEDs in one colour, keeping the saved key colours
-        (white when none are saved). Result: `rgb_applied` op "side_ring"."""
+        (white when none are saved), or with `key_color` every key in that
+        colour: the static effect with a ring of its own (#122); the keyboard
+        has the ring's own colour only as a per-key map. Result:
+        `rgb_applied` op "side_ring"."""
         if color is not None:
             try:
                 r, g, b = (int(c) for c in color)
@@ -287,11 +290,22 @@ class Everest60Service(PresetCommands, Service):
             self._side["color"] = [r, g, b]
         if brightness is not None:
             self._side["brightness"] = max(0, min(100, int(brightness)))
-        try:
-            leds, _side, _bri = self.store.load_per_key()
-            leds = [list(c) for c in leds]
-        except Exception:
-            leds = []
+        keys = None
+        if key_color is not None:
+            try:
+                keys = [max(0, min(255, int(c))) for c in key_color]
+            except (TypeError, ValueError):
+                raise CommandError("key_color must be [r, g, b]") from None
+            if len(keys) != 3:
+                raise CommandError("key_color must be [r, g, b]")
+        if keys is not None:
+            leds = [keys] * P.NUM_KEYS
+        else:
+            try:
+                leds, _side, _bri = self.store.load_per_key()
+                leds = [list(c) for c in leds]
+            except Exception:
+                leds = []
         payload = P.side_ring_payload(leds, self._side["color"], self._side["brightness"])
         self._run(["per-key-rgb", payload], "side_ring")
         return self.side_ring()

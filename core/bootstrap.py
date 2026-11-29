@@ -249,6 +249,9 @@ def build_core(scheduler=None, *, presence=None, transports=None, version="",
     app.add_service(EverestLive(app))
     # Scenes: lighting of every device (and a profile) at once, on a key, in
     # the tray or on a schedule. After session lighting, whose lock it follows.
+    # The sound outputs for the "Sound output" key's form.
+    from core import audio_keys
+    audio_keys.install(app)
     from core import scene_keys
     from core.scenes.service import ScenesService
     app.add_service(ScenesService(app))

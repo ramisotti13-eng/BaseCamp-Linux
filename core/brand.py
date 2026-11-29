@@ -1,11 +1,14 @@
 """The product name and the identifiers of this application, in one place.
 
-The application is called Alpenglow on Linux and on Windows. Up to
-4.0 it was called BaseCamp Linux. Every name a user reads takes NAME (window
-title, tray, About, notifications, the autostart entry's visible name); the
-language files and the web interface's strings say "Alpenglow" as plain text
-(the language system has no placeholder for it), checked by
-tools/test_brand.py.
+The application is called BaseCamp Linux on Linux, as it always was, and
+Alpenglow on Windows (ren, 2026-11-29: "Alpenglow only for Windows, Linux
+stays BaseCamp Linux"; the Windows port had renamed both). Every name a user
+reads takes NAME (window title, tray, About, notifications, the autostart
+entry's visible name). The language files and the web pages say "Alpenglow"
+(TEXT_NAME) as plain text, since the language system has no placeholder for
+it; named() puts NAME in its place where they are read (core/i18n.py, the
+web interface's i18n.js, ui_web/devserver.py serve_static), so on Linux they
+say BaseCamp Linux. Checked by tools/test_brand.py.
 
 "Base Camp" (also "BaseCamp" in Mountain's file and service names) is
 Mountain's own software. Texts about it are not about this application and
@@ -17,17 +20,32 @@ the reason) or CHANGE (takes the new name, with how an existing installation
 is carried over). A KEEP that only goes away when the owner renames the
 repository and the packages is marked "until the repository is renamed".
 
-This module imports nothing, so a start-up file or a helper process can use it.
+This module imports only sys, so a start-up file or a helper process can use it.
 """
+import sys
 
+#: The Windows build's name.
+WINDOWS_NAME = "Alpenglow"
+#: The Linux build's name, as it always was.
+LINUX_NAME = "BaseCamp Linux"
 #: The product name, everywhere a user reads it.
-NAME = "Alpenglow"
+NAME = WINDOWS_NAME if sys.platform == "win32" else LINUX_NAME
 #: What it is, in a line (About, desktop entries' Comment=, the README later).
 SUBTITLE = "Unofficial software for Mountain Everest, Makalu and DisplayPad"
 #: The name up to 4.0, for "formerly ..." texts only.
 FORMER_NAME = "BaseCamp Linux"
-#: "Alpenglow (formerly BaseCamp Linux)".
-NAME_WITH_FORMER = "%s (formerly %s)" % (NAME, FORMER_NAME)
+#: "Alpenglow (formerly BaseCamp Linux)" on Windows; on Linux just the name.
+NAME_WITH_FORMER = NAME if NAME == FORMER_NAME else "%s (formerly %s)" % (NAME, FORMER_NAME)
+#: The name the language files and the web pages say as plain text.
+TEXT_NAME = WINDOWS_NAME
+
+
+def named(text):
+    """`text` with this system's name where the language files and pages say
+    TEXT_NAME (Linux: "BaseCamp Linux"); anything else as it is."""
+    if NAME != TEXT_NAME and isinstance(text, str):
+        return text.replace(TEXT_NAME, NAME)
+    return text
 
 #: CHANGE. The User-Agent of the application's own web requests (update
 #: check, downloads, URL actions). Nothing outside filters on it.
@@ -93,7 +111,7 @@ WIN_RUNTIME_DIR = "BaseCamp"
 #: Settings show as the program's name. An existing value of a former name is
 #: moved over (with Task Manager's on/off mark) by
 #: core/platform/autostart.py migrate().
-WIN_RUN_VALUE = NAME
+WIN_RUN_VALUE = WINDOWS_NAME
 FORMER_WIN_RUN_VALUES = ("BaseCamp",)
 
 #: CHANGE (new with the Windows build). The Windows release assets:
@@ -102,6 +120,6 @@ FORMER_WIN_RUN_VALUES = ("BaseCamp",)
 #: `.sha256` sidecar (packaging/windows/build.ps1, alpenglow.iss
 #: OutputBaseFilename). The in-app updater recognises them by this prefix and
 #: these endings, case-insensitively (core/updates.py windows_asset).
-WIN_ASSET_PREFIX = NAME + "-"
+WIN_ASSET_PREFIX = WINDOWS_NAME + "-"
 WIN_SETUP_SUFFIX = "-setup.exe"
 WIN_PORTABLE_SUFFIX = "-portable.zip"

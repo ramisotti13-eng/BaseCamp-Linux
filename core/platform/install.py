@@ -145,7 +145,7 @@ def download_cache(home, name):
 
 
 def setup_download_dir(home):
-    """Where the Windows updater puts the downloaded setup: a folder of its
+    r"""Where the Windows updater puts the downloaded setup: a folder of its
     own in the user's temp folder (%USERPROFILE%\AppData\Local\Temp)."""
     return os.path.join(home, "AppData", "Local", "Temp", brand.NAME + "-update")
 

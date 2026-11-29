@@ -145,10 +145,11 @@ def migrate(desktop_file):
                 lines = f.read().split("\n")
         except OSError:
             return False
-        old = "Name=" + brand.FORMER_NAME
-        if old not in lines:
+        # A former name, or the other system's (a Linux test build of 4.1 wrote "Alpenglow").
+        olds = {"Name=" + n for n in (brand.FORMER_NAME, brand.WINDOWS_NAME) if n != brand.NAME}
+        if not olds.intersection(lines):
             return False
-        lines = [("Name=" + brand.NAME) if ln == old else ln for ln in lines]
+        lines = [("Name=" + brand.NAME) if ln in olds else ln for ln in lines]
         with open(desktop_file, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
         return True
