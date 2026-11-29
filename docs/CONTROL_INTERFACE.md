@@ -119,8 +119,8 @@ takes them too. A few:
 | `displaypad.list_pages` | none | `pages: [{id, name}]`, `current` |
 | `displaypad.switch_page` | `page`, `hints` | like `dp_page`, but waits until the switch has been made |
 | `displaypad.press_key` | `key` (0-11) | runs what the key on the page on the pad does |
-| `displaypad.keys` | `page` (optional) | `page`, `keys: [{idx, image, action, hint}]` |
-| `displaypad.set_action` | `key`, `type`, `action`, `page`, `target`, `double`, `extra`, `hint` | one key's action (and its hint for the page box) |
+| `displaypad.keys` | `page` (optional) | `page`, `keys: [{idx, image, shown, action, hint}]` (`shown`: the picture on the pad, a toggle key's second one while it is in that state) |
+| `displaypad.set_action` | `key`, `type`, `action`, `page`, `target`, `double`, `extra`, `hint`, `hold`, `release`, `repeat`, `toggle` | one key's action (and its hint for the page box). `toggle` {type, action, image?} gives it a second state (any type but `page`; `false` removes it): a press runs the action of the state it is in and flips to the other state and its picture |
 | `displaypad.set_image` | `key` (or `idx`), `path` (none: take the picture away), `page` | `page`, `key`, `image`: a key's picture from a file, any page |
 | `displaypad.action_types` | none | `types: [{id, label_key, label, kind, options, ...}]`, `secondary`, `double`: what a key can do, for an editor |
 | `bugreport.preview` | none | `files: [{name, size, kind, note}]`, `total`: what a bug report zip holds (report.txt, logs, cleaned settings) |

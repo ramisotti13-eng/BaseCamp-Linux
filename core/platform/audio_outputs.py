@@ -6,9 +6,10 @@
                             raises AudioOutputError
 
 Linux: pactl (PulseAudio, and PipeWire's pipewire-pulse), run with LC_ALL=C
-because its text output is translated otherwise. Windows: not yet (switching
-the default device needs an interface Windows does not document); the calls
-say so instead of failing quietly.
+because its text output is translated otherwise. Windows: Core Audio through
+core/platform/audio_win.py (the active render endpoints, the default one, and
+IPolicyConfig to change it, which Windows' own sound settings use but which is
+not documented); programs that follow the default device move with it.
 """
 import os
 import subprocess
@@ -44,9 +45,22 @@ def _pactl(*args):
 #: Replaced by the tests: (args) -> stdout or None.
 runner = _pactl
 
+#: Which way is used; the tests try both on either system.
+WINDOWS = sys.platform.startswith("win")
+
+
+def _win():
+    from core.platform import audio_win
+    return audio_win
+
 
 def available():
-    return not sys.platform.startswith("win")
+    if WINDOWS:
+        # Found, not imported: comtypes sets up COM on the thread that imports it first, and
+        # that has to be audio_win's COM thread.
+        import importlib.util
+        return all(importlib.util.find_spec(m) is not None for m in ("comtypes", "pycaw"))
+    return True
 
 
 def parse_sinks(text):
@@ -78,19 +92,37 @@ def parse_short_inputs(text):
 def outputs():
     if not available():
         return []
+    if WINDOWS:
+        try:
+            return _win().render_outputs()
+        except Exception:
+            return []
     return parse_sinks(runner("list", "sinks"))
 
 
 def default_output():
     if not available():
         return None
+    if WINDOWS:
+        try:
+            return _win().default_render()
+        except Exception:
+            return None
     name = (runner("get-default-sink") or "").strip()
     return name or None
 
 
 def set_output(sink):
     if not available():
-        raise AudioOutputError("switching the sound output is not available on Windows yet")
+        raise AudioOutputError("switching the sound output needs the Python packages comtypes and pycaw")
+    if WINDOWS:
+        if sink not in [o["id"] for o in outputs()]:
+            raise AudioOutputError("the sound output is not there (unplugged?)")
+        try:
+            _win().set_default_render(sink)
+        except Exception as e:
+            raise AudioOutputError("Windows could not switch the output: %s" % e)
+        return
     known = [o["id"] for o in outputs()]
     if sink not in known:
         raise AudioOutputError("the sound output is not there (unplugged?)")

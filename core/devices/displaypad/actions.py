@@ -297,6 +297,9 @@ class ActionRunner:
         self.live_key = None
         # (value) -> None: a status key was pressed; the owner toggles its kind.
         self.status_toggle = None
+        # (key idx) -> None: a toggle key flipped to its other state (stored
+        # already); the owner puts that state's picture on the pad.
+        self.toggled = None
         self.press_clock = time.monotonic
         self._last_press = {}    # key idx -> when a counting key was last pressed
         # Hold, release and repeat (plan beyond K2, phase 1 item 2): key idx ->
@@ -322,6 +325,9 @@ class ActionRunner:
         self.note_keypress()
         if idx in self.down:
             self.key_released(idx)       # its release was missed
+        if self._model_opt("get_toggle_action", idx) is not None:
+            self._toggle_press(idx)      # no double press, hold, release or repeat
+            return
         hold = self._model_opt("get_hold_action", idx)
         if hold is not None and releases:
             st = {"hold": None, "held": False, "repeat": None, "since": self.press_clock()}
@@ -339,6 +345,20 @@ class ActionRunner:
             self.down[idx] = st
         elif not releases:
             self._run_release(idx)
+
+    def _toggle_press(self, idx):
+        """A toggle key: the action of the state it is in (its own action and
+        chain in the first, the toggle's action in the second), then the
+        other state, stored, and its picture on the pad."""
+        tog = self.model.get_toggle_action(idx)
+        if tog.get("on"):
+            if tog.get("type", "none") not in ("none", ""):
+                self.run_one(tog["type"], tog.get("action", ""), idx, step=tog)
+        else:
+            self.fire_chain(idx)
+        self.model.flip_toggle(idx)
+        if self.toggled is not None:
+            self.toggled(idx)
 
     def key_released(self, idx):
         """A key went up: a hold key held shorter than its time is a tap; a

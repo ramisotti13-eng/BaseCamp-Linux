@@ -17,8 +17,10 @@ test) ThreadScheduler gives the same guarantees on a thread of its own.
 import heapq
 import itertools
 import logging
+import sys
 import threading
 import time
+import traceback
 
 log = logging.getLogger("basecamp.core.scheduler")
 
@@ -62,6 +64,10 @@ class ThreadScheduler(Scheduler):
     exception in a Tk callback would.
     """
 
+    #: A callback that runs longer than this (seconds) holds up every service: its
+    #: name and where it stands go to the log while it runs, its time when it ends.
+    SLOW_S = 3.0
+
     def __init__(self, name="core-scheduler"):
         self._name = name
         self._cond = threading.Condition()
@@ -69,6 +75,8 @@ class ThreadScheduler(Scheduler):
         self._seq = itertools.count()
         self._thread = None
         self._running = False
+        self._busy = None            # (fn, started) of the callback running now
+        self._watchdog = None
 
     def start(self):
         with self._cond:
@@ -78,6 +86,9 @@ class ThreadScheduler(Scheduler):
             self._thread = threading.Thread(target=self._loop, name=self._name,
                                             daemon=True)
             self._thread.start()
+            self._watchdog = threading.Thread(target=self._watch, name=self._name + "-watchdog",
+                                              daemon=True)
+            self._watchdog.start()
 
     def stop(self, timeout=2.0):
         with self._cond:
@@ -125,7 +136,39 @@ class ThreadScheduler(Scheduler):
                 _, _, fn, args, h = heapq.heappop(self._heap)
             if h.cancelled:
                 continue
+            started = time.monotonic()
+            self._busy = (fn, started)
             try:
                 fn(*args)
             except Exception:
                 log.exception("scheduled call %r failed", fn)
+            finally:
+                self._busy = None
+            took = time.monotonic() - started
+            if took >= self.SLOW_S:
+                log.warning("scheduled call %s took %.1f s", _name_of(fn), took)
+
+    def _watch(self):
+        """Says once per slow callback what it is doing, while it still runs."""
+        told = None
+        while True:
+            with self._cond:
+                if not self._running:
+                    return
+            time.sleep(1.0)
+            busy = self._busy
+            if busy is None or busy is told or time.monotonic() - busy[1] < self.SLOW_S:
+                continue
+            told = busy
+            frame = sys._current_frames().get(self._thread.ident) if self._thread else None
+            where = "".join(traceback.format_stack(frame)[-12:]) if frame is not None else "?"
+            log.warning("scheduled call %s has been running for %.0f s:\n%s",
+                        _name_of(busy[0]), time.monotonic() - busy[1], where)
+
+
+def _name_of(fn):
+    """A callback's name for the log: module.qualname, or its repr."""
+    target = getattr(fn, "func", fn)            # functools.partial
+    mod = getattr(target, "__module__", None)
+    qual = getattr(target, "__qualname__", None)
+    return "%s.%s" % (mod, qual) if mod and qual else repr(fn)

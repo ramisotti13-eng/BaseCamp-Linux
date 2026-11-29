@@ -345,6 +345,8 @@ UI-3 (Everest Max), also in `strings.js`:
 | `ie_rotate_right` | Rotate right | Nach rechts drehen |
 | `ie_flip` | Flip horizontally | Horizontal spiegeln |
 | `ie_reset` | Reset | Zurücksetzen |
+| `ie_fit` | Whole picture | Ganzes Bild |
+| `ie_crop_hint` | Drag the frame to move it, its corners to make it bigger or smaller. Whole picture puts all of it in the frame; the rest stays black. | Rahmen ziehen zum Verschieben, an den Ecken größer oder kleiner ziehen. Ganzes Bild packt alles in den Rahmen, der Rest bleibt schwarz. |
 | `ie_apply` | Apply | Anwenden |
 | `ie_working` | Preparing… | Wird vorbereitet… |
 | `ie_nopic` | Pick a picture with Browse, or from your pictures, to crop it. | Wähle mit Durchsuchen oder aus deinen Bildern ein Bild zum Zuschneiden. |
@@ -371,6 +373,10 @@ Existing keys reused (already in `lang/*.json`, no action): `ui_cancel`, `ui_ok`
 | `dp_on_release` | When let go | Beim Loslassen |
 | `dp_repeat_held` | Repeat while held | Wiederholen, solange gehalten |
 | `dp_repeat_every` | Every (ms) | Alle (ms) |
+| `dp_toggle_key` | Two states (toggle) | Zwei Zustände (Umschalter) |
+| `dp_toggle_help` | Each press runs the action of the state the key is in, then switches to the other state and shows its image. Without a second image the key keeps its own. A toggle key has no double-click, hold, release or repeat. | Jeder Druck führt die Aktion des aktuellen Zustands aus, wechselt dann in den anderen Zustand und zeigt dessen Bild. Ohne zweites Bild behält die Taste ihr eigenes. Eine Umschalttaste hat keinen Doppelklick, kein Halten, kein Loslassen und kein Wiederholen. |
+| `dp_toggle_action` | Second state: action | Zweiter Zustand: Aktion |
+| `dp_toggle_image` | Second state: image | Zweiter Zustand: Bild |
 | `key_copy` | Copy | Kopieren |
 | `key_copy_title` | Copy this key: its action, picture and text | Diese Taste kopieren: Aktion, Bild und Text |
 | `key_paste` | Paste | Einfügen |
@@ -421,8 +427,8 @@ Wird in {n}s zurückgesetzt... |
 | `makalu_reset_btn` | Reset | Zurücksetzen |
 | `makalu_rgb_apply` | Apply to Mouse | Auf Maus anwenden |
 | `makalu_rgb_brightness` | Brightness | Helligkeit |
-| `makalu_rgb_color1` | Color 1 | Farbe 1 |
-| `makalu_rgb_color2` | Color 2 | Farbe 2 |
+| `makalu_rgb_color1` | Colour 1 | Farbe 1 |
+| `makalu_rgb_color2` | Colour 2 | Farbe 2 |
 | `makalu_rgb_direction` | Direction | Richtung |
 | `makalu_rgb_left` | Left | Links |
 | `makalu_rgb_presets` | Presets | Voreinstellungen |
@@ -441,7 +447,7 @@ Wird in {n}s zurückgesetzt... |
 | `mk_busy` | The mouse is still busy with the last lighting change. | Die Maus ist noch mit der letzten Lichtänderung beschäftigt. |
 | `mk_buttons_label` | Mouse buttons | Maustasten |
 | `mk_buttons_title` | Buttons | Tasten |
-| `mk_color` | Color | Farbe |
+| `mk_color` | Colour | Farbe |
 | `mk_debounce_help` | Time a button press is held back to filter out double clicks. | So lange wird ein Tastendruck zurückgehalten, um Doppelklicks zu filtern. |
 | `mk_discard` | Discard changes | Änderungen verwerfen |
 | `mk_dpi_active` | Active | Aktiv |
@@ -510,12 +516,15 @@ Wird in {n}s zurückgesetzt... |
 | `custom_rgb_brightness_short` | Brightness | Helligkeit |
 | `custom_rgb_deselect` | Deselect | Abwählen |
 | `custom_rgb_fill` | Fill Selected | Auswahl füllen |
-| `custom_rgb_key_color` | Key Color | Tastenfarbe |
+| `custom_rgb_key_color` | Key Colour | Tastenfarbe |
 | `custom_rgb_select_all` | Select All | Alle auswählen |
 | `custom_rgb_selected` | {n} key(s) selected | {n} Taste(n) ausgewählt |
 | `custom_rgb_title` | Custom RGB: Per Key | Custom RGB: Einzeltasten |
 | `custom_rgb_undo` | ↩ Undo | ↩ Rückgängig |
-| `e60_connected` | connected | verbunden |
+| `e60_not_connected` | Not connected | Nicht verbunden |
+| `e60_side_follows` | With this effect the side LEDs run with the keys. A colour of their own is possible with Static and Custom. | Bei diesem Effekt laufen die seitlichen LEDs mit den Tasten mit. Eine eigene Farbe geht bei Statisch und Individuell. |
+| `e60_side_static` | Gives the 44-LED ring a colour of its own; the keys keep the static colour and brightness. | Gibt dem 44-LED-Rahmen eine eigene Farbe; die Tasten behalten die statische Farbe und Helligkeit. |
+| `e60_connected` | Connected | Verbunden |
 | `e60_detect` | Detect again | Erneut erkennen |
 | `e60_effect_custom_sub` | Per key | Je Taste |
 | `e60_effects_title` | Effects | Effekte |
@@ -536,7 +545,7 @@ Wird in {n}s zurückgesetzt... |
 | `e60_ring_led` | Side ring LED {n} | Seitenring-LED {n} |
 | `e60_select_ring` | Select ring | Ring auswählen |
 | `mp_act_saved` | M{k}: Action saved | M{k}: Aktion gespeichert |
-| `mp_apply_colors` | Apply colors | Farben anwenden |
+| `mp_apply_colors` | Apply colours | Farben anwenden |
 | `mp_custom_hint` | Custom lights each key in the colour you gave it. Pick a key on the left, choose its colour, then apply. | Custom leuchtet jede Taste in der Farbe, die du ihr gibst. Links eine Taste wählen, Farbe setzen, dann anwenden. |
 | `mp_dir_ccw` | Counter-clockwise | Gegen den Uhrzeigersinn |
 | `mp_dir_cw` | Clockwise | Im Uhrzeigersinn |
@@ -583,14 +592,14 @@ Wird in {n}s zurückgesetzt... |
 | `rgb_cmode_dual` | Dual | Zweifarbig |
 | `rgb_cmode_rainbow` | Rainbow | Regenbogen |
 | `rgb_cmode_single` | Single | Einfarbig |
-| `rgb_color1_label` | Color 1: | Farbe 1: |
-| `rgb_color2_label` | Color 2: | Farbe 2: |
-| `rgb_colormode_label` | Color mode: | Farbmodus: |
+| `rgb_color1_label` | Colour 1: | Farbe 1: |
+| `rgb_color2_label` | Colour 2: | Farbe 2: |
+| `rgb_colormode_label` | Colour mode: | Farbmodus: |
 | `rgb_direction_label` | Direction: | Richtung: |
 | `rgb_error` | Error | Fehler |
 | `rgb_speed_label` | Speed: | Geschwindigkeit: |
 | `side_leds_apply` | Apply Side LEDs | Seitliche LEDs anwenden |
-| `side_leds_color_label` | Color: | Farbe: |
+| `side_leds_color_label` | Colour: | Farbe: |
 | `side_leds_hint` | Lights the 44-LED perimeter ring in one colour. Uses custom RGB mode and keeps your last per-key colours on the main keys; a running effect above is replaced (re-apply it to switch back). | Färbt den 44-LED-Rahmen einheitlich. Nutzt Custom-RGB-Mode und behält die zuletzt gesetzten Per-Key-Farben der Haupttasten; ein laufender Effekt oben wird ersetzt (zum Zurückschalten neu anwenden). |
 | `side_leds_title` | Side LEDs | Seitliche LEDs |
 | `dp_insp_from_library` | From library | Aus der Bibliothek |
@@ -1289,20 +1298,20 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `mmx_err_failed` | Reading failed: {err} | Das Auslesen ist fehlgeschlagen: {err} |
 
 | `action_type_openrgb` | PC lighting (OpenRGB) | PC-Beleuchtung (OpenRGB) |
-| `action_type_openrgb_hint` | Controls the PC's other RGB lighting (mainboard, RAM, fans) through OpenRGB: load a profile, set a color or a mode, switch it off and on. OpenRGB must run with its SDK server on. | Steuert die übrige RGB-Beleuchtung des PCs (Mainboard, RAM, Lüfter) über OpenRGB: Profil laden, Farbe oder Modus setzen, aus- und einschalten. OpenRGB muss mit eingeschaltetem SDK-Server laufen. |
+| `action_type_openrgb_hint` | Controls the PC's other RGB lighting (mainboard, RAM, fans) through OpenRGB: load a profile, set a colour or a mode, switch it off and on. OpenRGB must run with its SDK server on. | Steuert die übrige RGB-Beleuchtung des PCs (Mainboard, RAM, Lüfter) über OpenRGB: Profil laden, Farbe oder Modus setzen, aus- und einschalten. OpenRGB muss mit eingeschaltetem SDK-Server laufen. |
 | `macro_step_openrgb` | PC lighting (OpenRGB) | PC-Beleuchtung (OpenRGB) |
 | `orgb_op` | Action | Aktion |
 | `orgb_op_load_profile` | Load a profile | Profil laden |
 | `orgb_op_cycle_profiles` | Cycle through profiles | Profile der Reihe nach laden |
-| `orgb_op_set_color` | Set a color | Farbe setzen |
+| `orgb_op_set_color` | Set a colour | Farbe setzen |
 | `orgb_op_set_mode` | Set a mode | Modus setzen |
 | `orgb_op_off` | Switch off | Ausschalten |
 | `orgb_op_on` | Switch back on | Wieder einschalten |
 | `orgb_profile` | Profile | Profil |
 | `orgb_profiles` | Profiles, one per line | Profile, eines pro Zeile |
 | `orgb_add_profile` | Add a profile ... | Profil hinzufügen ... |
-| `orgb_color` | Color | Farbe |
-| `orgb_use_color` | Set a color with the mode | Farbe mit dem Modus setzen |
+| `orgb_color` | Colour | Farbe |
+| `orgb_use_color` | Set a colour with the mode | Farbe mit dem Modus setzen |
 | `orgb_target` | Target | Ziel |
 | `orgb_target_all` | All devices | Alle Geräte |
 | `orgb_device` | Device | Gerät |
@@ -1331,7 +1340,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `sys_hint_server` | needs the SDK server of OpenRGB, not reachable | braucht den SDK-Server von OpenRGB, nicht erreichbar |
 | `sys_err_no_package` | There is no package for this system. Get OpenRGB from openrgb.org or Flathub. | Für dieses System gibt es kein Paket. OpenRGB gibt es auf openrgb.org und auf Flathub. |
 | `tpl_pc_rgb` | PC-RGB | PC-RGB |
-| `tpl_pc_rgb_desc` | Two profile keys, all off and on, and a few colors for the PC lighting (OpenRGB). | Zwei Profil-Tasten, alles aus und an und ein paar Farben für die PC-Beleuchtung (OpenRGB). |
+| `tpl_pc_rgb_desc` | Two profile keys, all off and on, and a few colours for the PC lighting (OpenRGB). | Zwei Profil-Tasten, alles aus und an und ein paar Farben für die PC-Beleuchtung (OpenRGB). |
 | `tpl_rgb_p1` | Profile 1 | Profil 1 |
 | `tpl_rgb_p2` | Profile 2 | Profil 2 |
 | `tpl_rgb_off` | All off | Alles aus |
@@ -1407,7 +1416,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `scn_mode` | What the scene does | Was die Szene tut |
 | `scn_mode_keep` | Unchanged | Unverändert |
 | `scn_mode_off` | Off | Aus |
-| `scn_mode_color` | One color | Eine Farbe |
+| `scn_mode_color` | One colour | Eine Farbe |
 | `scn_mode_light` | Captured | Aufgenommen |
 | `scn_mode_bright` | Brightness | Helligkeit |
 | `scn_mode_profile` | Profile | Profil |
@@ -1417,7 +1426,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `scn_absent` | not connected | nicht angeschlossen |
 | `scn_no_profiles` | This device has no profiles to pick. | Dieses Gerät hat keine Profile zur Auswahl. |
 | `scn_capture` | Capture current | Aktuelle aufnehmen |
-| `scn_capture_help` | Capture stores the lighting every connected device has now. Single key colors (a custom lighting) and the PC lighting through OpenRGB cannot be read back: set those by hand. | Aufnehmen speichert die Beleuchtung, die jedes angeschlossene Gerät gerade hat. Einzelne Tastenfarben (eigene Beleuchtung) und die PC-Beleuchtung über OpenRGB lassen sich nicht auslesen: Die stellst du von Hand ein. |
+| `scn_capture_help` | Capture stores the lighting every connected device has now. Single key colours (a custom lighting) and the PC lighting through OpenRGB cannot be read back: set those by hand. | Aufnehmen speichert die Beleuchtung, die jedes angeschlossene Gerät gerade hat. Einzelne Tastenfarben (eigene Beleuchtung) und die PC-Beleuchtung über OpenRGB lassen sich nicht auslesen: Die stellst du von Hand ein. |
 | `scn_captured_ok` | Captured: {n} devices | Aufgenommen: {n} Geräte |
 | `scn_capture_skipped` | Not captured: {names} | Nicht aufgenommen: {names} |
 | `scn_save` | Save | Speichern |
@@ -1757,3 +1766,5 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `settings_update_hint_windows_portable` | Download the new zip from the release page, close Alpenglow and replace this folder with the one in the zip. | Lade die neue ZIP-Datei von der Release-Seite herunter, beende Alpenglow und ersetze diesen Ordner durch den aus der ZIP-Datei. |
 | `settings_update_open_page` | Open release page | Release-Seite öffnen |
 | `settings_update_setup_started` | The setup is running: Alpenglow closes and starts again in a moment. | Das Setup läuft: Alpenglow wird beendet und startet gleich wieder. |
+| `home_type_vpads` | On the phone or in a window | Auf dem Handy oder im Fenster |
+| `vp_home_more` | +{n} more | +{n} weitere |

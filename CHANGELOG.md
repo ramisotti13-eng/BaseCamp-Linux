@@ -1,5 +1,24 @@
 # Changelog
 
+## [4.1.2] - 2026-11-29
+
+A new kind of DisplayPad key and fixes for 4.1.1, on Linux and Windows. Frans' reports #119, #120 and #122 are in it.
+
+- **DisplayPad keys with two states (a toggle, as on a Stream Deck).** A key can switch on "Two states": the first press runs its action and shows a second picture, the next press runs a second action and shows its own picture again, and so on. Mic on / mic off, light on / light off, start / stop. The state is kept across restarts; only that key is sent to the pad. A toggle key has no double-click, hold, release or repeat. Under DisplayPad > Key binding, off unless you switch it on.
+- **Whole picture in the image editor.** A new button "Whole picture" puts all of a picture or GIF into the frame, the rest stays black, so a 16:9 picture shows completely as a DisplayPad fullscreen instead of losing its top and bottom. The frame can be dragged bigger up to that and moved, so the picture can also sit on the left or right; making it smaller to cut out a part works as before. For the fullscreen the editor shows a wide preview. Key pictures have it too.
+- **The "Sound output" key action works on Windows too.** It switches the default sound output there the way Windows' sound settings do; programs that follow the default device move with it.
+- **Virtual pads on the home page.** With virtual pads the home page has a card with them, each a link straight to that pad, also when a DisplayPad is plugged in (#119, #120).
+- **One look on every device page.** The effect lists of the Everest Max, Everest 60, Makalu and MacroPad have the same heading and the same signs (the MacroPad had placeholders), the effect controls sit in the same places (brightness and speed side by side, colour 1 under brightness and colour 2 under speed, #122), sliders show percent, colours their #RRGGBB in capitals, and "colour" is spelled one way in English. Pages under the gear start at the left edge, and a switched-off feature keeps the settings rail.
+
+Fixes:
+
+- Everest 60: setting the side LEDs ended a running effect and turned the keys to the last per-key colours, because the keyboard has the ring's own colour only in per-key mode. With Static the keys now keep the static colour; with Custom the editor paints the ring; with the other effects the ring runs with the effect and the panel says so (#122). Settings: "Connected" with a capital (#122).
+- Python 3.12 printed two SyntaxWarnings at every start (backslashes of Windows paths in docstrings, #119).
+- DisplayPad settings: the minutes field of the screensaver was squeezed to a sliver.
+- Makalu settings: the mouse picture was drawn small beside its ring light.
+- **Windows: the app stood still for a minute at a time while the DisplayPad was busy** (a fullscreen GIF, an upload). Looking for devices asked every device for its name, and a busy DisplayPad lets each of these questions wait 5 seconds. So the devices showed up only a minute after a start, and DisplayPad commands such as setting a fullscreen GIF failed with "the DisplayPad did not answer in time". Devices are now found from what Windows knows without asking them, in milliseconds. Opening the DisplayPad had the same problem (hidapi read its name on every open and held up the whole app for 10 seconds each time, several times at every start, so the window took half a minute to come up): Windows opens it directly now. A task that holds the app up for more than 3 seconds is written to the log with where it stands.
+- Windows: switching profiles could fail with "access denied" when the profile list was being read at the same moment.
+
 ## [4.1.1] - 2026-11-29
 
 Fixes for 4.1.0, on Linux:

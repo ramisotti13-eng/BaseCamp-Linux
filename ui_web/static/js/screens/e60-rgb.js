@@ -72,7 +72,7 @@ export async function mount(el) {
       const r = await bc.call("everest60.save_effect", { effect: id });
       if (!r.ok) toast(t("ui_error", { err: r.error }), "err");
     }
-    renderList(); renderHero(); renderControls(); renderKeys();
+    renderList(); renderHero(); renderControls(); renderRing(); renderKeys();
     if (keep) { const f = fr.col.querySelector(`[data-f="${keep}"]`); if (f) f.focus(); }
   }
 
@@ -95,30 +95,38 @@ export async function mount(el) {
       el.addEventListener("change", () => onChange(el.value));
       return el;
     };
-    const blocks = [];
+    // Fixed places, as on the MacroPad: brightness left and speed right, colour 1 under brightness and
+    // colour 2 under speed, colour mode and direction above them (#122). A missing control leaves its
+    // cell empty, so the colours stay under the sliders they belong with.
+    let mode = null, dir = null, bri = null, speed = null, c1 = null, c2 = null;
     if (e.color_modes.length > 1) {
       const sel = choice("fx-mode", e.color_modes.map((m) => ({ value: m, label: t(MODE_KEYS[m]) })), cm, (v) => { s.color_mode = v; renderControls(); });   // renderControls ends in preview()
-      blocks.push(field(t("rgb_colormode_label").replace(/:$/, ""), sel, "fx-mode"));
-    }
-    if (e.has_speed) {
-      const r = rangeRow("fx-speed", s.speed, { onInput: (v) => { s.speed = v; preview(); } });
-      blocks.push(field(t("rgb_speed_label").replace(/:$/, ""), r.el, "fx-speed"));
-    }
-    if (e.has_brightness) {
-      const r = rangeRow("fx-bri", s.brightness, { onInput: (v) => { s.brightness = v; preview(); } });
-      blocks.push(field(t("rgb_brightness_label").replace(/:$/, ""), r.el, "fx-bri"));
-    }
-    if (e.color_modes.length && cm !== "rainbow") {
-      const c1 = colorField("fx-c1", s.color1, { onInput: (c) => { s.color1 = c; preview(); }, label: t("rgb_color1_label") });
-      blocks.push(field(t("rgb_color1_label").replace(/:$/, ""), c1.el, "fx-c1"));
-    }
-    if (e.color_modes.length && cm === "dual") {
-      const c2 = colorField("fx-c2", s.color2, { onInput: (c) => { s.color2 = c; preview(); }, label: t("rgb_color2_label") });
-      blocks.push(field(t("rgb_color2_label").replace(/:$/, ""), c2.el, "fx-c2"));
+      mode = field(t("rgb_colormode_label").replace(/:$/, ""), sel, "fx-mode");
     }
     if (kinds.length) {
       const sel = choice("fx-dir", kinds.map((d) => ({ value: d.id, label: d.label })), dirId, (v) => { s.direction = v; preview(); });
-      blocks.push(field(t("rgb_direction_label").replace(/:$/, ""), sel, "fx-dir"));
+      dir = field(t("rgb_direction_label").replace(/:$/, ""), sel, "fx-dir");
+    }
+    if (e.has_brightness) {
+      const r = rangeRow("fx-bri", s.brightness, { onInput: (v) => { s.brightness = v; preview(); } });
+      bri = field(t("rgb_brightness_label").replace(/:$/, ""), r.el, "fx-bri");
+    }
+    if (e.has_speed) {
+      const r = rangeRow("fx-speed", s.speed, { onInput: (v) => { s.speed = v; preview(); } });
+      speed = field(t("rgb_speed_label").replace(/:$/, ""), r.el, "fx-speed");
+    }
+    if (e.color_modes.length && cm !== "rainbow") {
+      const c = colorField("fx-c1", s.color1, { onInput: (v) => { s.color1 = v; preview(); }, label: t("rgb_color1_label") });
+      c1 = field(t("rgb_color1_label").replace(/:$/, ""), c.el, "fx-c1");
+    }
+    if (e.color_modes.length && cm === "dual") {
+      const c = colorField("fx-c2", s.color2, { onInput: (v) => { s.color2 = v; preview(); }, label: t("rgb_color2_label") });
+      c2 = field(t("rgb_color2_label").replace(/:$/, ""), c.el, "fx-c2");
+    }
+    const blocks = [];
+    for (const [a, b] of [[mode, dir], [bri, speed], [c1, c2]]) {
+      if (!a && !b) continue;
+      blocks.push(a || h("div"), b || h("div"));
     }
 
     const apply = h("button", { class: "cta inline", type: "button", onclick: async () => {
@@ -149,23 +157,32 @@ export async function mount(el) {
   }
 
   // ── side ring ────────────────────────────────────────────────────────────
+  // The keyboard lights the 44 side LEDs in one colour of their own only as a per-key map (custom
+  // mode). Static: the keys keep the static colour, so the effect looks the same with its own ring.
+  // Custom: the editor paints the ring itself. The other effects run over the ring too (#122):
+  // a colour of its own would end them, so the panel only says so.
   function renderRing() {
     clear(ringHost);
+    const effect = S.s && S.s.effect;
+    ringHost.hidden = effect === "custom";
+    if (effect === "custom") return;
+    const head = h("div", { class: "head" }, h("span", { class: "acc" }), h("h3", { class: "t h", id: "e60-side", style: "margin:0;font-weight:400" }, t("side_leds_title")));
+    if (effect !== "static") {
+      ringHost.append(h("div", { class: "panel" }, head, h("p", { class: "help", style: "margin:16px 0 4px" }, t("e60_side_follows"))));
+      return;
+    }
     const c = colorField("ring-c", S.ring.color, { onInput: (v) => { S.ring.color = v; }, label: t("side_leds_color_label") });
-    const b = rangeRow("ring-bri", S.ring.brightness, { onInput: (v) => { S.ring.brightness = v; } });
     const apply = h("button", { class: "cta inline", type: "button", onclick: async () => {
       apply.disabled = true;
-      const r = await bc.call("everest60.set_side_ring", { color: S.ring.color, brightness: S.ring.brightness });
+      // The keys in the static colour and brightness: only the ring changes.
+      const r = await bc.call("everest60.set_side_ring", { color: S.ring.color, brightness: S.s.brightness, key_color: S.s.color1 });
       apply.disabled = false;
       if (!r.ok) toast(t("ui_error", { err: r.error }), "err");
     } }, t("rgb_apply"));          // the panel's head says what it applies; the long label broke over two lines
     apply.setAttribute("aria-label", t("side_leds_apply"));
-    ringHost.append(h("div", { class: "panel" },
-      h("div", { class: "head" }, h("span", { class: "acc" }), h("h3", { class: "t h", id: "e60-side", style: "margin:0;font-weight:400" }, t("side_leds_title"))),
-      h("div", { class: "grid2" },
-        field(t("side_leds_color_label").replace(/:$/, ""), c.el, "ring-c"),
-        field(t("rgb_brightness_label").replace(/:$/, ""), b.el, "ring-bri")),
-      h("p", { class: "help", title: t("side_leds_hint") }, t("side_leds_hint")),   // shortened in low windows, whole on hover
+    ringHost.append(h("div", { class: "panel" }, head,
+      h("div", { class: "grid2" }, field(t("side_leds_color_label").replace(/:$/, ""), c.el, "ring-c")),
+      h("p", { class: "help", title: t("e60_side_static") }, t("e60_side_static")),   // shortened in low windows, whole on hover
       h("div", { class: "actions" }, apply)));
   }
 

@@ -115,12 +115,14 @@ class DisplayPadService(Service):
         self.runner.flash_error = self._flash_error
         self.runner.live_key = self._live_key
         self.runner.status_toggle = self._status_press
+        self.runner.toggled = self._toggle_shown
         # A page given to Bitfocus Companion (core/companion) is drawn and
         # pressed by Companion; see the section "Pages given to Companion".
         self.model.given = self.given_page
         self._keys_held = set()         # keys seen down (by the thread holding the pad)
         self._leave_handle = None       # holding key 1 of a given page leaves it
         self._flashing = set()          # keys showing the red tile (or being put back)
+        self._own_frames = {}           # key -> handle: a toggle key's own picture is queued
         self._own_actions = None
 
         # Hooks an interface fills in (attach_host).
@@ -504,6 +506,8 @@ class DisplayPadService(Service):
             return {"page": p, "fullscreen": fs,
                     "panel": self.panel_geometry() if fs else None, "keys": [
                 {"idx": i, "image": imgs.get(str(i)),
+                 # what the pad shows: a toggle key's second picture in that state
+                 "shown": self.model.shown_image(i, imgs.get(str(i)), p),
                  "action": self.model.get_action_dict(i, p),
                  "text": self.model.key_text(p, i),
                  "hint": hints.get(str(i), "")} for i in range(NUM_KEYS)]}
@@ -518,16 +522,21 @@ class DisplayPadService(Service):
 
     def _cmd_set_action(self, key, type="none", action="", page=None, extra=None,
                         target=None, icon=None, double=None, hint=None, hold=None,
-                        release=None, repeat=None):
+                        release=None, repeat=None, toggle=None):
         """One key's action. `hint` (the few words the page's box shows for
-        the key, #93) is stored with it when given; None leaves it alone."""
+        the key, #93) is stored with it when given; None leaves it alone.
+        `toggle` ({type, action, image?}, or false to remove it) gives the
+        key a second state (PageModel.save_page_action)."""
+        if isinstance(toggle, dict) and toggle.get("image") not in (None, ""):
+            toggle = dict(toggle, image=self._picture_arg(toggle["image"]))
+
         def run():
             p, k = self._page_arg(page), self._key_arg(key)
             if hint is not None:
                 self.set_key_hint(p, k, str(hint))
             self.save_page_action(p, k, type, action, extra, target=target,
                                   icon=icon, double=double, hold=hold, release=release,
-                                  repeat=repeat)
+                                  repeat=repeat, toggle=toggle)
         self._on_scheduler(run)
 
     # `idx` is the name the web interface's plan gives the key; `key` is the
@@ -745,6 +754,10 @@ class DisplayPadService(Service):
             if isinstance(rec.get("buttons"), dict):
                 paths.extend(rec["buttons"].values())
             paths.append(rec.get("fullscreen"))
+            for a in rec.get("actions") or []:
+                tog = a.get("toggle") if isinstance(a, dict) else None
+                if isinstance(tog, dict):
+                    paths.append(tog.get("image"))     # a toggle key's second picture
         try:
             with open(os.path.join(folder, "displaypad_power.json"), encoding="utf-8") as f:
                 paths.append(((json.load(f) or {}).get("lock") or {}).get("picture"))
@@ -1154,6 +1167,42 @@ class DisplayPadService(Service):
             print(f"[DisplayPad] key {idx + 1}: cannot draw it again ({e})", flush=True)
             return
         if self.device_present or self.uploading:
+            self.upload_queue.put((idx, bgr, None, page))
+
+    OWN_FRAME_MS = 2000
+
+    def _toggle_shown(self, idx):
+        """Toggle key `idx` of the page on the pad flipped (ActionRunner):
+        the picture of its new state goes up, that key alone (the way a red
+        tile is put back), and the interfaces hear of the key's new state."""
+        page = self.model.current_page
+        self.publish("key_changed", page=page, idx=idx, origin="toggle")
+        if self.screen_tiles is not None or self.given_page():
+            return              # the lock screen or Companion holds the pad
+        if idx in self.live.specs:
+            self.live.last.pop(idx, None)       # a live key draws itself
+            self.live.refresh()
+            return
+        if self.model.panel_path:
+            return              # one picture covers the panel, the keys' are not seen
+        frames = self.model.refresh_key_frames(idx)
+        if frames or self.animating:
+            self.start_upload()                 # a GIF: the page goes up whole
+            return
+        try:
+            bgr = self.model.still_bgr(idx, self.rotation)
+        except Exception as e:
+            print(f"[DisplayPad] key {idx + 1}: cannot draw it ({e})", flush=True)
+            return
+        if self.uploading:
+            self.start_upload()     # its worker read the page when it started
+            return
+        if self.device_present:
+            old = self._own_frames.pop(idx, None)
+            if old is not None:
+                self.app.scheduler.cancel(old)
+            self._own_frames[idx] = self.app.scheduler.call_later(
+                self.OWN_FRAME_MS, self._own_frames.pop, idx, None)
             self.upload_queue.put((idx, bgr, None, page))
 
     def _power_dark(self, dark):
@@ -2233,7 +2282,8 @@ class DisplayPadService(Service):
                 continue
             if bgr is None:
                 continue   # a wake-up for the areas (push_area), written below
-            if allowed is not None and ki not in allowed and ki not in self._flashing:
+            if (allowed is not None and ki not in allowed and ki not in self._flashing
+                    and ki not in self._own_frames):
                 _dbg(f"[DBG drain] dropping frame for key {ki}: no plugin "
                      f"action on it on page {self.model.current_page}")
                 continue
@@ -2459,13 +2509,16 @@ class DisplayPadService(Service):
 
     def save_page_action(self, page, idx, btype, action, extra=None,
                          target=None, icon=None, double=None, origin=None,
-                         hold=None, release=None, repeat=None):
+                         hold=None, release=None, repeat=None, toggle=None):
         """Save one key's action (PageModel.save_page_action says what each
         argument does), send the page on the pad again if it was that page,
         and bring its widget services in line. Returns the SaveResult."""
         res = self.model.save_page_action(page, idx, btype, action, extra,
                                           target=target, icon=icon, double=double,
-                                          hold=hold, release=release, repeat=repeat)
+                                          hold=hold, release=release, repeat=repeat,
+                                          toggle=toggle)
+        if res.current and toggle is not None:
+            self.model.refresh_key_frames(idx)   # a toggle key's picture may be another now
         # Only the visible page drives the device upload. A label drawn for a
         # key of a sub-page on the pad asks for one of its own, as it did.
         # Booked even while an upload or a GIF runs: its worker read the
@@ -2507,7 +2560,8 @@ class DisplayPadService(Service):
         if self.animating:
             try:
                 bgr = None if frames else dpi.image_to_bgr(
-                    path, 0, self.model.key_text(self.model.current_page, key_index))
+                    self.model.shown_image(key_index, path), 0,
+                    self.model.key_text(self.model.current_page, key_index))
             except Exception as e:
                 print(f"[DisplayPad] key {key_index + 1}: cannot read {path!r} ({e})")
             else:
@@ -2729,6 +2783,10 @@ class DisplayPadService(Service):
                     for a in list(acts or []):
                         if isinstance(a, dict) and isinstance(a.get("icon"), str):
                             out.add(a["icon"])
+                        tog = a.get("toggle") if isinstance(a, dict) else None
+                        if isinstance(tog, dict) and isinstance(tog.get("image"), str) \
+                                and tog["image"]:
+                            out.add(tog["image"])     # a toggle key's second picture
                 return out
             except RuntimeError:
                 continue
@@ -2738,7 +2796,8 @@ class DisplayPadService(Service):
         """Blank one key of the page on the pad: picture and action."""
         self.model.clear_key_image(idx)
         self.model.set_key_text(self.model.current_page, idx, None)
-        self.save_page_action(self.model.current_page, idx, "none", "", origin=origin)
+        self.save_page_action(self.model.current_page, idx, "none", "", origin=origin,
+                              toggle=False)
         self.start_upload()
 
     def clear_page(self, origin=None):

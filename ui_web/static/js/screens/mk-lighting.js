@@ -117,12 +117,12 @@ export async function mount(el) {
     const col = fr.col;
     const keep = col.contains(document.activeElement) ? document.activeElement.getAttribute("data-f") : null;
     clear(col);
-    col.append(h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", id: "mk-effects", style: "margin:0;font-weight:400" }, t("mk_effect_pick"))));
+    col.append(h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", id: "mk-effects", style: "margin:0;font-weight:400" }, t("e60_effects_title"))));
     const rows = h("div", { class: "rows" });
     for (const id of effects) {
       rows.append(h("div", { class: "row" + (S.sel === id ? " on" : "") },
         h("button", { class: "pick", type: "button", "data-f": "fx" + id, "aria-pressed": S.sel === id ? "true" : "false", onclick: () => select(id) },
-          h("div", { class: "tile fxtile", "aria-hidden": "true" }, icon(ICON[id])),
+          h("div", { class: "tile rgbfx", "aria-hidden": "true" }, icon(ICON[id])),
           h("div", { class: "txt" }, h("div", { class: "nm h" }, fxName(id))))));
     }
     col.append(rows);

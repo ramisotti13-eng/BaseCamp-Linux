@@ -250,6 +250,10 @@ select.field option, select.field optgroup { background: var(--card-2); color: v
 @media (prefers-reduced-motion: no-preference) { .toast { animation: tin .18s ease-out; } @keyframes tin { from { transform: translateY(8px); opacity: 0; } } }
 /* UI-5: settings area (macros, OBS, plugins, settings) */
 .main .panel + .panel { margin-top: 18px; }
+/* Under the gear every page starts at the left edge of its column and fills it (Features keeps its
+   readable width), like OBS and Remote access; a centred narrow page looked like another layout. */
+.main.setmain { align-items: stretch; }
+.main.setmain > .featpage { align-self: flex-start; }
 .pbody { padding-bottom: 2px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--fg-faint); flex: none; }
 .dot.big { width: 16px; height: 16px; }
@@ -481,6 +485,8 @@ svg.e60pic { width: 330px; height: auto; }
 .ie-stage { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; touch-action: none; user-select: none;
   background: repeating-conic-gradient(#2a2e3a 0% 25%, #20232c 0% 50%) 50% / 20px 20px; }
 .ie-canvas { position: absolute; }
+.ie-fill { position: absolute; background: #000; }
+.ie-fill[hidden] { display: none; }
 .ie-img { position: absolute; max-width: none; pointer-events: none; transform-origin: 50% 50%; }
 .ie-box { position: absolute; cursor: move; outline: 2px dashed #fff; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); touch-action: none; }
 .ie-box:focus-visible { outline: 2px solid var(--beak-hi); }
@@ -504,6 +510,8 @@ svg.e60pic { width: 330px; height: auto; }
 .ie-del { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.7); color: #fff; line-height: 1; opacity: 0; cursor: pointer; }
 .ie-cell:hover .ie-del, .ie-del:focus-visible { opacity: 1; }
 .ie-del:hover { background: var(--danger); }
+.ie-howto { margin-top: 8px; }
+.ie-wide .ie-body { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 760px) { .ie-body { grid-template-columns: minmax(0, 1fr); } }
 /* ── flat Everest keyboard (js/keyboard-flat.js) ─────────────────────────────── */
 .kbf { position: relative; width: 100%; container-type: inline-size; contain: layout paint; user-select: none; touch-action: none; margin: 6px auto 0; }
@@ -805,6 +813,9 @@ svg.e60pic { width: 330px; height: auto; }
 .setpic svg, .setpic img { display: block; width: 100%; height: auto; max-height: 190px; object-fit: contain; filter: drop-shadow(0 12px 18px rgba(0,0,0,.5)); user-select: none; }
 .setpic.mouse { padding-top: 26px; }
 .mkbox.setmk { height: min(430px, calc(100vh - 300px)); margin: 0; }
+/* The mouse fills its box like on the other Makalu pages: .setpic's caps are for the keyboards' pictures and
+   left the drawing small under a ring light drawn for the whole box. */
+.setpic .mkbox .mkpic { width: 100%; height: 100%; max-height: none; }
 .fwcard { margin: 6px 18px 18px; padding: 14px 16px; background: var(--card-2); border-left: 4px solid var(--logo-blue); }
 .fwcard .lab { margin-bottom: 4px; }
 .fwbig { font-family: var(--font-head); font-style: italic; font-size: 22px; font-variant-numeric: tabular-nums; }
@@ -884,7 +895,13 @@ svg.e60pic { width: 330px; height: auto; }
   .fsbar .badge.fsbadge { padding: 1px 6px; }
   .gridhint { margin-top: 2px; }
   .inspector .grid2 > .wide { grid-column: auto; }
+  /* Half a column is narrower than a picture row (thumbnail and three buttons): its buttons go
+     under each other instead of pushing the key panel wider than the window (two pictures with
+     a toggle key put both picture rows into half columns). */
+  .inspector .picrow { flex-wrap: wrap; row-gap: 6px; }
 }
+/* No cell of the key panel can make it wider than its column. */
+.inspector .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* After the 900 px block above, so it wins in the lowest windows. */
 @media (max-height: 760px) {
   .padbox:not(.em) { width: 285px; }
@@ -1105,6 +1122,12 @@ svg.e60pic { width: 330px; height: auto; }
 
 /* Home without a DisplayPad: the card that leads to the virtual pads. */
 .dev.vpcard .pic { height: 62cqh; right: 34px; bottom: -10px; }
+/* The pads there are, each a link to it, under the card's name. */
+.dev .vplinks { position: absolute; left: 58px; top: calc(var(--top) + 18px + clamp(34px, 21cqh, 50px)); z-index: 2; margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 2px; max-width: 45cqw; font-size: 14px; }
+.dev .vplinks a { color: var(--fg); text-decoration: none; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev .vplinks a:hover, .dev .vplinks a:focus-visible { color: var(--logo-blue); text-decoration: underline; }
+.dev .vplinks .more { color: var(--fg-dim); }
 
 /* Settings > Remote access (set-remote.js): the switch, the port with its error beside it, the two
    boxes with their lines; on the right "Pair a device" (QR code, code, addresses) or the devices. */

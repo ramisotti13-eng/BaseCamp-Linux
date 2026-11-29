@@ -127,6 +127,21 @@ def _err(code, message=None, **params):
 
 # ── File helpers ─────────────────────────────────────────────────────────────
 
+def _replace(src, dst, tries=25, wait=0.02):
+    """os.replace that waits out a short-lived reader: on Windows a file another
+    thread or program has open (reading the index, a virus scanner) cannot be
+    replaced and the call fails with PermissionError until it is closed. Up to
+    about half a second, then the error stands."""
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def _atomic_write_bytes(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + _TMP
@@ -138,7 +153,7 @@ def _atomic_write_bytes(path, data):
                 os.fsync(f.fileno())
             except OSError:
                 pass
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         _remove_quietly(tmp)
         raise
@@ -159,7 +174,7 @@ def _copy_file_atomic(src, dst):
     tmp = dst + _TMP
     try:
         shutil.copy2(src, tmp)
-        os.replace(tmp, dst)
+        _replace(tmp, dst)
     except BaseException:
         _remove_quietly(tmp)
         raise
@@ -1827,7 +1842,7 @@ class ProfileService(Service):
                     z.write(ref, arc)
                     rewrite[ref] = arc
                 z.writestr("rewrite.json", json.dumps(rewrite, indent=2))
-            os.replace(tmp, path)
+            _replace(tmp, path)
         except Exception as e:
             _remove_quietly(tmp)
             raise _err("bad_file", "could not write %s: %s" % (path, e), path=path) from None

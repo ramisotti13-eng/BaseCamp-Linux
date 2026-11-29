@@ -1,8 +1,9 @@
 // The image editor, laid out like Base Camp's "Bild auswählen" modal: a large preview with a crop box
-// of the target's fixed aspect, the tools under it (rotate, flip, reset), and on the right the file
+// of the target's fixed aspect, the tools under it (rotate, flip, whole picture, reset), and on the right the file
 // picker and "Your pictures" (a category select and a thumbnail grid). The core does the work:
 // images.preview shows the picture (animated for a GIF), images.prepare crops, turns and flips it,
-// every frame of a GIF too (core/images.py).
+// every frame of a GIF too (core/images.py). The box may be bigger than the picture ("Whole picture"):
+// the picture then sits in it, the rest is black, as on the device.
 //
 //   const path = await openImageEditor({ target: "displaypad_key", current, title });
 //
@@ -44,15 +45,20 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
   const box = h("div", { class: "ie-box", tabindex: "0", role: "group", "aria-label": t("ie_crop_box"), hidden: true },
     ["nw", "ne", "sw", "se"].map((k) => h("span", { class: "ie-handle " + k, "data-h": k })));
   const hint = h("div", { class: "ie-hint" }, t("ie_nopic"));
-  const stage = h("div", { class: "ie-stage" }, canvas, box, hint);
+  const fill = h("div", { class: "ie-fill", hidden: true });     // black inside the box where the picture is not
+  const stage = h("div", { class: "ie-stage" }, fill, canvas, box, hint);
+  if (aspect > 1.5) stage.style.aspectRatio = `${aw} / ${ah}`;
 
   function layout() {
     if (!S.path || !S.w) return;
-    const size = stage.clientWidth;
-    if (!size) return;
+    const sw = stage.clientWidth, sh = stage.clientHeight;
+    if (!sw || !sh) return;
     const [ow, oh] = oriented();
-    scale = Math.min(size / ow, size / oh);
-    origin = { x: (size - ow * scale) / 2, y: (size - oh * scale) / 2 };
+    // Room for the biggest box pushed to either side of the picture, so every box the rules allow is on the stage.
+    const f = fitCrop();
+    const ew = Math.max(ow, 2 * f.w - ow), eh = Math.max(oh, 2 * f.h - oh), m = 10;
+    scale = Math.min(Math.max(1, sw - 2 * m) / ew, Math.max(1, sh - 2 * m) / eh);
+    origin = { x: (sw - ow * scale) / 2, y: (sh - oh * scale) / 2 };
     canvas.style.cssText = `left:${origin.x}px;top:${origin.y}px;width:${ow * scale}px;height:${oh * scale}px`;
     img.style.cssText = `width:${S.w * scale}px;height:${S.h * scale}px;left:${(ow - S.w) * scale / 2}px;top:${(oh - S.h) * scale / 2}px;` +
       `transform:${S.flip ? "scaleX(-1) " : ""}rotate(${S.rot}deg)`;
@@ -66,11 +72,29 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     return { x: (ow - w) / 2, y: (oh - hh) / 2, w, h: hh };
   }
 
+  // The smallest box of the aspect around the whole picture, centred.
+  function fitCrop() {
+    const [ow, oh] = oriented();
+    let w = ow, hh = ow / aspect;
+    if (hh < oh) { hh = oh; w = oh * aspect; }
+    return { x: (ow - w) / 2, y: (oh - hh) / 2, w, h: hh };
+  }
+
+  // A box no bigger than the picture stays inside it; a bigger one keeps the picture inside it.
+  function placed(c) {
+    const [ow, oh] = oriented();
+    const between = (v, a, b) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), v));
+    return { ...c, x: between(c.x, 0, ow - c.w), y: between(c.y, 0, oh - c.h) };
+  }
+
   function paintBox() {
     const c = S.crop;
-    if (!c) { box.hidden = true; return; }
+    if (!c) { box.hidden = true; fill.hidden = true; return; }
     box.hidden = false;
-    box.style.cssText = `left:${origin.x + c.x * scale}px;top:${origin.y + c.y * scale}px;width:${c.w * scale}px;height:${c.h * scale}px`;
+    fill.hidden = false;
+    const css = `left:${origin.x + c.x * scale}px;top:${origin.y + c.y * scale}px;width:${c.w * scale}px;height:${c.h * scale}px`;
+    box.style.cssText = css;
+    fill.style.cssText = css;
   }
 
   // Drag the box, or a corner of it (the aspect stays).
@@ -94,16 +118,13 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     const p = toPicture(e);
     const c0 = drag.crop;
     if (!drag.corner) {
-      S.crop = { ...c0,
-        x: Math.max(0, Math.min(ow - c0.w, c0.x + p.x - drag.start.x)),
-        y: Math.max(0, Math.min(oh - c0.h, c0.y + p.y - drag.start.y)) };
+      S.crop = placed({ ...c0, x: c0.x + p.x - drag.start.x, y: c0.y + p.y - drag.start.y });
     } else {
       const sx = drag.corner.includes("e") ? 1 : -1, sy = drag.corner.includes("s") ? 1 : -1;
       const ax = sx > 0 ? c0.x : c0.x + c0.w, ay = sy > 0 ? c0.y : c0.y + c0.h;
       let w = Math.max(Math.abs(p.x - ax), Math.abs(p.y - ay) * aspect);
-      w = Math.min(w, sx > 0 ? ow - ax : ax, (sy > 0 ? oh - ay : ay) * aspect);
-      w = Math.max(w, Math.min(MIN_BOX, ow, oh * aspect));
-      S.crop = { x: sx > 0 ? ax : ax - w, y: sy > 0 ? ay : ay - w / aspect, w, h: w / aspect };
+      w = Math.max(Math.min(w, fitCrop().w), Math.min(MIN_BOX, ow, oh * aspect));
+      S.crop = placed({ x: sx > 0 ? ax : ax - w, y: sy > 0 ? ay : ay - w / aspect, w, h: w / aspect });
     }
     paintBox();
   });
@@ -120,11 +141,10 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     else if (e.key === "ArrowUp") c.y -= step;
     else if (e.key === "ArrowDown") c.y += step;
     else if (e.key === "+" || e.key === "-") {
-      const w = Math.max(Math.min(MIN_BOX, ow, oh * aspect), Math.min(c.w + (e.key === "+" ? step : -step), ow, oh * aspect));
+      const w = Math.max(Math.min(MIN_BOX, ow, oh * aspect), Math.min(c.w + (e.key === "+" ? step : -step), fitCrop().w));
       c.x += (c.w - w) / 2; c.y += (c.h - w / aspect) / 2; c.w = w; c.h = w / aspect;
     } else return;
-    c.x = Math.max(0, Math.min(ow - c.w, c.x)); c.y = Math.max(0, Math.min(oh - c.h, c.y));
-    S.crop = c;
+    S.crop = placed(c);
     paintBox();
     e.preventDefault(); e.stopPropagation();
   });
@@ -150,6 +170,11 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     S.crop = { ...c, x: ow - (c.x + c.w) };
     layout();
   }
+  function whole() {
+    if (!S.path) return;
+    S.crop = fitCrop();
+    layout();
+  }
   function reset() {
     if (!S.path) return;
     S.rot = 0; S.flip = false; S.crop = defaultCrop();
@@ -160,6 +185,7 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     tool("rotate-left", "↶", t("ie_rotate_left"), () => rotate(-1)),
     tool("flip", "⇆", t("ie_flip"), flip),
     tool("rotate-right", "↷", t("ie_rotate_right"), () => rotate(1)),
+    tool("whole", "⤢", t("ie_fit"), whole),
     tool("reset", "⟲", t("ie_reset"), reset),
   ];
   const info = h("div", { class: "help ie-info", "aria-live": "polite" });
@@ -277,7 +303,8 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
   let closeDialog = () => {};
   return new Promise((resolve) => {
     const left = h("div", { class: "ie-left" }, stage,
-      h("div", { class: "ie-tools", role: "toolbar", "aria-label": t("ie_tools") }, tools), info);
+      h("div", { class: "ie-tools", role: "toolbar", "aria-label": t("ie_tools") }, tools),
+      h("div", { class: "help ie-howto" }, t("ie_crop_hint")), info);
     const right = h("div", { class: "ie-right" },
       h("span", { class: "lab" }, t("ie_file")),
       h("div", { class: "inline-row ie-filerow" }, browse, fileName),
@@ -298,6 +325,7 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     });
     closeDialog = close;
     dlg.classList.add("wide", "ie");
+    if (aspect > 1.5) dlg.classList.add("ie-wide");          // the fullscreen: a wide stage, the pictures below
     const ro = "ResizeObserver" in window ? new ResizeObserver(layout) : null;
     if (ro) ro.observe(stage);
     loadLibrary();

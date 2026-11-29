@@ -135,7 +135,7 @@ def _make_device_registry(core):
 
 # ── Version ────────────────────────────────────────────────────────────────────
 
-APP_VERSION = "4.1.1"
+APP_VERSION = "4.1.2"
 
 #: Why the web interface could not start, when run() started this one in its
 #: place (None otherwise). The window says so once per version.

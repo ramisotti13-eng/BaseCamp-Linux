@@ -422,6 +422,22 @@ def call(fn, timeout=None):
     return _running().call(fn, timeout)
 
 
+def render_outputs():
+    """[{"id", "label"}] of the active sound outputs. Raises Unavailable."""
+    return call(lambda api: api.outputs())
+
+
+def default_render():
+    """The default sound output's id or None. Raises Unavailable."""
+    return call(lambda api: api.default_id(RENDER))
+
+
+def set_default_render(device_id):
+    """Make it the default sound output. Raises Unavailable (also for a
+    refusal of Windows, with its text)."""
+    return call(lambda api: api.set_default_output(device_id))
+
+
 def system_level():
     """The default output's level 0-100, None when it cannot be read."""
     try:
@@ -725,6 +741,30 @@ class CoreAudio:
             return False
         self._volume(dev).SetMasterVolumeLevelScalar(float(scalar), None)
         return True
+
+    def outputs(self):
+        """The active render endpoints: [{"id", "label"}] (the friendly name)."""
+        from pycaw.utils import AudioUtilities
+        coll = self._enum.EnumAudioEndpoints(RENDER, DEVICE_STATE_ACTIVE)
+        out = []
+        for i in range(coll.GetCount()):
+            dev = coll.Item(i)
+            dev_id = self._string(dev._IMMDevice__com_GetId)
+            try:
+                label = AudioUtilities.CreateDevice(dev).FriendlyName or dev_id
+            except Exception:
+                label = dev_id
+            out.append({"id": dev_id, "label": str(label)})
+        return out
+
+    def set_default_output(self, device_id):
+        """Make a render endpoint the default, as Windows' "Set as default
+        device" does (the console and multimedia roles): through
+        IPolicyConfig, which Windows uses itself but does not document.
+        Programs that follow the default device move with it."""
+        from pycaw.constants import ERole
+        from pycaw.utils import AudioUtilities
+        AudioUtilities.SetDefaultDevice(device_id, [ERole.eConsole, ERole.eMultimedia])
 
     def watch(self, device_id, wake):
         ev = self._volume(self._enum.GetDevice(device_id))

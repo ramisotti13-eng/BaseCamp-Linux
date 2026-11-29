@@ -159,7 +159,8 @@ async function loadPad(keysOnly) {
     const keys = {};
     for (const k of Array.isArray(kr.keys) ? kr.keys : []) {
       if (!k || !(k.idx >= 0 && k.idx < DP_KEYS)) continue;
-      keys[dpIdx(k.idx)] = { image: k.image || "", text: k.text || null, rev: S.frames[k.idx] || 0 };
+      // shown: what the pad shows (a toggle key in its second state shows that picture)
+      keys[dpIdx(k.idx)] = { image: k.shown || k.image || "", text: k.text || null, rev: S.frames[k.idx] || 0 };
     }
     const pages = old ? old.pages : lp && lp.ok && Array.isArray(lp.pages) ? lp.pages : [];
     return { name: t("remote_displaypad"), rows: DP_ROWS, cols: DP_COLS, pages, page: kr.page, keys };

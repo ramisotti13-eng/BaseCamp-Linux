@@ -10,7 +10,8 @@ for animated GIFs too (Base Camp sent a GIF on as it was):
   1. the picture is turned clockwise by `rotate` (0, 90, 180, 270) and then
      mirrored left to right if `flip`;
   2. `crop` = [x, y, w, h] in the pixels of that turned picture (None: the
-     biggest centred box of the target's aspect) is cut out;
+     biggest centred box of the target's aspect) is cut out; a box that
+     reaches past the picture (the editor's "Whole picture") is black there;
   3. a still image becomes a master (450x450 for the square targets, 480x408
      for the main display) on black where it is transparent, saved as PNG in
      the DisplayPad library; a GIF (or animated WebP) keeps every frame, its
@@ -188,7 +189,15 @@ def default_crop(size, aspect):
     return [(w - cw) // 2, (h - ch) // 2, cw, ch]
 
 
+#: A crop box may reach past the picture (the rest is black), up to this many
+#: times the picture's longer side.
+MAX_BOX_FACTOR = 10
+
+
 def _check_crop(crop, size):
+    """(x0, y0, x1, y1) of the box in the picture's pixels. The box may reach
+    past the picture ("Whole picture": what is outside it is black), but must
+    overlap it and stay within MAX_BOX_FACTOR times its longer side."""
     try:
         x, y, w, h = [float(v) for v in crop]
     except (TypeError, ValueError):
@@ -196,10 +205,11 @@ def _check_crop(crop, size):
     if not all(v == v and abs(v) < 1e9 for v in (x, y, w, h)) or w < 1 or h < 1:
         raise ImageError("bad_crop", "the crop box is empty")
     W, H = size
-    x0, y0 = max(0, round(x)), max(0, round(y))
-    x1, y1 = min(W, round(x + w)), min(H, round(y + h))
-    if x1 - x0 < 1 or y1 - y0 < 1:
+    x0, y0, x1, y1 = round(x), round(y), round(x + w), round(y + h)
+    if min(W, x1) - max(0, x0) < 1 or min(H, y1) - max(0, y0) < 1:
         raise ImageError("bad_crop", "the crop box is outside the picture")
+    if max(x1 - x0, y1 - y0) > MAX_BOX_FACTOR * max(W, H):
+        raise ImageError("bad_crop", "the crop box is too big for the picture")
     return (x0, y0, x1, y1)
 
 
@@ -214,8 +224,21 @@ def _flat(frame):
 
 
 def _process(frame, rotate, flip, box, out_size):
-    frame = _orient(_flat(frame), rotate, flip).crop(box)
-    return frame.resize(out_size, Image.LANCZOS)
+    frame = _orient(_flat(frame), rotate, flip)
+    W, H = frame.size
+    x0, y0, x1, y1 = box
+    if x0 >= 0 and y0 >= 0 and x1 <= W and y1 <= H:
+        return frame.crop(box).resize(out_size, Image.LANCZOS)
+    # Past the picture: the part of it inside the box, scaled, on black.
+    sx, sy = out_size[0] / (x1 - x0), out_size[1] / (y1 - y0)
+    ix0, iy0, ix1, iy1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+    left, top = round((ix0 - x0) * sx), round((iy0 - y0) * sy)
+    right, bottom = round((ix1 - x0) * sx), round((iy1 - y0) * sy)
+    out = Image.new("RGB", out_size, (0, 0, 0))
+    if right > left and bottom > top:
+        part = frame.crop((ix0, iy0, ix1, iy1)).resize((right - left, bottom - top), Image.LANCZOS)
+        out.paste(part, (left, top))
+    return out
 
 
 def output_dir():

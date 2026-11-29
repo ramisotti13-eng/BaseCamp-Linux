@@ -66,7 +66,7 @@
   .inspector, .panel { padding: 0 14px 16px; }
   .inspector { margin-top: 16px; }
   .inspector .head, .panel .head { height: 52px; }
-  .grid2, .e60ctl .grid2 { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .grid2, .e60ctl .grid2, .inspector .grid2 { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .scn-row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
   .scn-entry .field, .scn-entry select { flex: 1 1 100%; }
   .scn-days { flex: 1 1 100%; justify-content: space-between; }

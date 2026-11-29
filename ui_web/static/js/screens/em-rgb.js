@@ -69,12 +69,12 @@ export async function mount(el) {
     const col = fr.col;
     const keep = col.contains(document.activeElement) ? document.activeElement.getAttribute("data-f") : null;
     clear(col);
-    col.append(h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", id: "em-effects", style: "margin:0;font-weight:400" }, t("em_effect_title"))));
+    col.append(h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", id: "em-effects", style: "margin:0;font-weight:400" }, t("e60_effects_title"))));
     const rows = h("div", { class: "rows" });
     for (const f of FAMILIES) {
       rows.append(h("div", { class: "row" + (f.id === S.d.family ? " on" : "") },
         h("button", { class: "pick", type: "button", "data-f": f.id, "aria-pressed": f.id === S.d.family ? "true" : "false", onclick: () => chooseFamily(f.id) },
-          h("div", { class: "tile fx" }, icon(f.icon)),
+          h("div", { class: "tile rgbfx", "aria-hidden": "true" }, icon(f.icon)),
           h("div", { class: "txt" }, h("div", { class: "nm h" }, t("em_fx_" + f.id))))));
     }
     col.append(rows);
@@ -107,14 +107,14 @@ export async function mount(el) {
   // ── an effect and its controls ─────────────────────────────────────────────
   function colorField(id, label, key) {
     const inp = colorInput({ id, class: "colorin", value: S.d[key], "aria-label": label });
-    const out = h("output", { for: id }, S.d[key]);
+    const out = h("output", { class: "rgbhex", for: id }, S.d[key]);     // #RRGGBB as on the other devices
     inp.addEventListener("input", () => { S.d[key] = inp.value; out.textContent = inp.value; preview(); });
     return h("div", null, h("label", { class: "lab", for: id }, label), h("div", { class: "range-row" }, inp, out));
   }
   function slider(id, label, key, min, max) {
     const inp = h("input", { type: "range", id, min, max, step: 1, value: S.d[key] });
-    const out = h("output", { for: id }, S.d[key] + (key === "brightness" ? " %" : ""));
-    inp.addEventListener("input", () => { S.d[key] = Number(inp.value); out.textContent = inp.value + (key === "brightness" ? " %" : ""); preview(); });
+    const out = h("output", { for: id }, S.d[key] + " %");          // speed in % too, as on the other devices
+    inp.addEventListener("input", () => { S.d[key] = Number(inp.value); out.textContent = inp.value + " %"; preview(); });
     return h("div", null, h("label", { class: "lab", for: id }, label), h("div", { class: "range-row" }, inp, out));
   }
 
@@ -138,7 +138,7 @@ export async function mount(el) {
     if (f.custom) { kbHost = null; clear(host); renderEditor(); return; }
     if (S.editor) S.editor.flush();
     const info = S.effects.get(S.d.variant) || {};
-    const fields = [];
+    let mode = null, dir = null;
     if (f.variants.length > 1) {
       const sel = h("select", { class: "field", id: "fx-variant" }, f.variants.map((v) => h("option", { value: v }, t("em_var_" + variantKind(v)))));
       sel.value = S.d.variant;
@@ -148,18 +148,25 @@ export async function mount(el) {
         if (i2 && i2.directions && i2.directions.length && !i2.directions.includes(S.d.direction)) S.d.direction = i2.directions[0];
         renderMain();
       });
-      fields.push(h("div", null, h("label", { class: "lab", for: "fx-variant" }, t("em_colour_mode")), sel));
+      mode = h("div", null, h("label", { class: "lab", for: "fx-variant" }, t("em_colour_mode")), sel);
     }
-    if (info.color1) fields.push(colorField("fx-c1", t("em_colour1"), "color1"));
-    if (info.color2) fields.push(colorField("fx-c2", t("em_colour2"), "color2"));
-    if (info.speed) fields.push(slider("fx-speed", t("em_speed"), "speed", 1, 100));
-    if (info.brightness) fields.push(slider("fx-bri", t("em_brightness"), "brightness", 0, 100));
+    const c1 = info.color1 ? colorField("fx-c1", t("em_colour1"), "color1") : null;
+    const c2 = info.color2 ? colorField("fx-c2", t("em_colour2"), "color2") : null;
+    const speed = info.speed ? slider("fx-speed", t("em_speed"), "speed", 1, 100) : null;
+    const bri = info.brightness ? slider("fx-bri", t("em_brightness"), "brightness", 0, 100) : null;
     if (info.direction && info.directions && info.directions.length) {
       const sel = h("select", { class: "field", id: "fx-dir" }, info.directions.map((d) => h("option", { value: d }, d)));
       sel.value = info.directions.includes(S.d.direction) ? S.d.direction : info.directions[0];
       S.d.direction = sel.value;
       sel.addEventListener("change", () => { S.d.direction = sel.value; preview(); });
-      fields.push(h("div", null, h("label", { class: "lab", for: "fx-dir" }, t("em_direction")), sel));
+      dir = h("div", null, h("label", { class: "lab", for: "fx-dir" }, t("em_direction")), sel);
+    }
+    // The same places on every device: colour mode and direction, brightness and speed, colour 1 under
+    // brightness and colour 2 under speed (#122). A missing control leaves its cell empty.
+    const fields = [];
+    for (const [a, b] of [[mode, dir], [bri, speed], [c1, c2]]) {
+      if (!a && !b) continue;
+      fields.push(a || h("div"), b || h("div"));
     }
     const apply = h("button", { class: "cta inline", type: "button", id: "fx-apply", onclick: async () => {
       apply.disabled = true;

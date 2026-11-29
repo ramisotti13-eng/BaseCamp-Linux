@@ -66,12 +66,22 @@ export async function mount(el) {
 
   const keyOf = (idx, page = S.view) => ((S.keys.get(page) || [])[idx]) || { idx, image: null, action: { type: "none", action: "" } };
   const assigned = (k) => !!(k.action && k.action.type && k.action.type !== "none");
+  // A key's second state (a toggle key) as set_action takes it: {type, action, image?}, or false for none.
+  const toggleOf = (a) => {
+    const g = a && a.toggle;
+    if (!g || typeof g !== "object" || typeof g.type !== "string") return false;
+    const out = { type: g.type, action: g.action || "" };
+    if (typeof g.image === "string" && g.image) out.image = g.image;
+    return out;
+  };
 
-  // pictures: fetched when the path changes (or forced by a key_frame event)
-  async function ensureImg(page, idx, force, size = 128) {
+  // pictures: fetched when the path changes (or forced by a key_frame event). The grid shows what the pad shows
+  // (`shown`: a toggle key's second picture while it is in that state); own: the key's own picture (the inspector).
+  async function ensureImg(page, idx, force, size = 128, own = false) {
     const k = keyOf(idx, page);
-    const id = page + ":" + idx;
-    const path = typeof k.image === "string" ? k.image : null;
+    const id = page + ":" + idx + (own ? ":own" : "");
+    const pick = own ? k.image : (typeof k.shown === "string" ? k.shown : k.image);
+    const path = typeof pick === "string" ? pick : null;
     const have = S.imgs.get(id);
     if (!path) { S.imgs.delete(id); return null; }
     if (have && have.path === path && !force) return have.url;
@@ -371,7 +381,7 @@ export async function mount(el) {
     const params = { key: i, page: S.view, type: a.type || "none", action: a.action || "",
       extra: Array.isArray(a.actions) ? a.actions : [], double: a.double || { type: "none", action: "" },
       hold: a.hold || { type: "none", action: "" }, release: a.release || { type: "none", action: "" },
-      repeat: a.repeat || { every: 0 } };
+      repeat: a.repeat || { every: 0 }, toggle: toggleOf(a) };
     if (a.type === "page") {
       const pg = S.pages.find((x) => x.name === a.target || x.id === a.target || x.name === a.action);
       if (!pg) return toast(t("key_clip_page_gone"), "err");
@@ -392,7 +402,7 @@ export async function mount(el) {
     if (!assigned(keyOf(i)) && typeof keyOf(i).image !== "string") return;
     const r = S.view === S.current
       ? await bc.call("displaypad.clear_key", { key: i })
-      : await bc.call("displaypad.set_action", { key: i, page: S.view, type: "none", action: "", double: { type: "none", action: "" } });
+      : await bc.call("displaypad.set_action", { key: i, page: S.view, type: "none", action: "", double: { type: "none", action: "" }, toggle: false });
     if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
     if (S.view !== S.current) await bc.call("displaypad.set_image", { idx: i, path: null, page: S.view });
     await loadKeys(S.view);
@@ -407,6 +417,7 @@ export async function mount(el) {
       hint: typeof k.hint === "string" ? k.hint : "",
       text: k.text && typeof k.text === "object" ? k.text : null,   // the text over the picture (saved by its own OK)
       image: undefined,            // undefined = unchanged, string = new file, null = cleared
+      timage: undefined,           // a toggle key's second picture: the same three
     };
   }
 
@@ -451,9 +462,33 @@ export async function mount(el) {
     }
     const i = S.sel, d = S.draft, k = keyOf(i);
     const touch = () => { S.dirty = true; };
+    // A toggle key's second picture (shown while the key is in its second state): a row of its own, there while
+    // "two states" is on. Without one the key keeps its own picture in both states.
+    const tthumb = h("div", { class: "thumb" });
+    const storedSecond = () => { const g = d.action && d.action.toggle; return g && typeof g.image === "string" && g.image ? g.image : null; };
+    const showSecond = async () => {
+      clear(tthumb);
+      const path = d.timage === undefined ? storedSecond() : d.timage;
+      const url = path ? await bc.image(path, 112) : null;
+      if (url && tthumb.isConnected) tthumb.append(h("img", { src: url, alt: "" }));
+    };
+    const secondRow = h("div", { class: "wide", hidden: true }, h("span", { class: "lab" }, t("dp_toggle_image")),
+      h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, tthumb),
+        h("button", { class: "btn", type: "button", onclick: async () => {
+          const cur = d.timage === undefined ? storedSecond() : d.timage;
+          const p = await openImageEditor({ target: "displaypad_key", current: cur || null });
+          if (p) { d.timage = p; touch(); showSecond(); }
+        } }, t("dp_insp_pick_image")),
+        h("button", { class: "btn", type: "button", onclick: async () => {
+          const picked = await pickFromLibrary();
+          const p = picked && await openImageEditor({ target: "displaypad_key", current: picked });
+          if (p) { d.timage = p; touch(); showSecond(); }
+        } }, t("dp_insp_from_library")),
+        h("button", { class: "btn", type: "button", onclick: () => { d.timage = null; touch(); showSecond(); } }, t("dp_insp_clear"))));
     // type, value, double press; the "also on press" chain stays as the core has it (no `extra`)
     const form = actionForm({ types: S.types, value: d.action, pages: S.pages, triggers: !bc.remote, onChange: () => { d.action = form.value(); touch(); },
-      onPicture: (path) => { d.image = path; touch(); showThumb(); } });
+      onPicture: (path) => { d.image = path; touch(); showThumb(); },
+      onToggle: (on) => { secondRow.hidden = !on; } });
 
     // picture
     const thumb = h("div", { class: "thumb" });
@@ -462,7 +497,7 @@ export async function mount(el) {
       let url = null;
       if (d.image === null) url = null;
       else if (typeof d.image === "string") url = await bc.image(d.image, 112);
-      else url = await ensureImg(S.view, i, false, 112);
+      else url = await ensureImg(S.view, i, false, 112, true);
       if (url && thumb.isConnected) thumb.append(h("img", { src: url, alt: "" }));
       if (thumb.isConnected) { const lay = textLayer(d.text); if (lay) thumb.append(lay); }
     };
@@ -501,6 +536,14 @@ export async function mount(el) {
       if (av.target !== undefined) params.target = av.target;
       params.double = av.double;
       if (av.hold) { params.hold = av.hold; params.release = av.release; params.repeat = av.repeat; }
+      if (av.toggle !== undefined) {
+        params.toggle = av.toggle;
+        if (av.toggle) {
+          const pic = d.timage === undefined ? av.toggle.image : d.timage;
+          params.toggle = { type: av.toggle.type, action: av.toggle.action };
+          if (pic) params.toggle.image = pic;
+        }
+      }
       let r = await bc.call("displaypad.set_action", params);
       if (r.ok && d.image !== undefined) r = await bc.call("displaypad.set_image", { idx: i, path: d.image, page: S.view });
       apply.disabled = false;
@@ -522,9 +565,12 @@ export async function mount(el) {
           h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key")), apply)),
       h("div", { class: "grid2" },
         form.el,
-        h("div", { class: "wide" }, h("label", { class: "lab", for: "ins-hint" }, t("dp_insp_hint")), hintIn),
-        h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")), h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), pickBtn, libBtn, clrBtn)))));
+        // The two pictures side by side when the window is low (a toggle key's second one), the hint after them.
+        h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")), h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), pickBtn, libBtn, clrBtn)),
+        secondRow,
+        h("div", { class: "wide" }, h("label", { class: "lab", for: "ins-hint" }, t("dp_insp_hint")), hintIn))));
     showThumb();
+    showSecond();
   }
 
   // ── photo (optional): used only when its source file has a hotspot table here ──────

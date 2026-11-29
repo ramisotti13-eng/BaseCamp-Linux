@@ -11,7 +11,9 @@
 // Spotify key can offer the Base Camp pack's picture for its op in one click (it sets the key's picture).
 // triggers (the DisplayPad's keys): also a hold action with its time, a release action and
 // "repeat while held"; value() then carries hold {type, action, ms}, release {type, action} and
-// repeat {every} (type "none" / every 0 clears them).
+// repeat {every} (type "none" / every 0 clears them). They also offer "two states" (a toggle key): value() then
+// carries toggle {type, action, image?} (false clears it; the image is the stored one, a key editor sets its own)
+// and, while it is on, cleared double, hold, release and repeat. onToggle(on): told when that switch flips.
 // value() -> {type, action, target?, double: {type, action, target?}, actions?}: what the
 // DisplayPad's set_action takes; a page target is the page's id (or "new"), a double press's
 // page target its name; `actions` (the chain) comes back unchanged.
@@ -645,7 +647,7 @@ function optionList(e) {
   return (e.options || []).map((o) => (typeof o === "object" ? { value: String(o.value ?? o.id), label: String(o.label ?? o.value ?? o.id) } : { value: String(o), label: String(o) }));
 }
 
-export function actionForm({ types, value, onChange, pages = [], newPage = true, ids = {}, onPicture = null, triggers = false }) {
+export function actionForm({ types, value, onChange, pages = [], newPage = true, ids = {}, onPicture = null, triggers = false, onToggle = null }) {
   types = Array.isArray(types) && types.length ? types : FALLBACK_TYPES;
   const id = { ...DEFAULT_IDS, ...ids };
   const a = value && typeof value === "object" ? value : {};
@@ -764,13 +766,23 @@ export function actionForm({ types, value, onChange, pages = [], newPage = true,
 
   // Hold, release, repeat (the DisplayPad's keys): a type and value each, the hold's time, the repeat's pace.
   const trig = triggers ? triggerRows(a, typeSelect, valueEditor, touch) : null;
+  // Two states (the DisplayPad's keys): the second state's action. While it is on, the double press, hold,
+  // release and repeat are not offered (a toggle key has none).
+  const dblCells = [
+    h("div", null, h("label", { class: "lab", for: id.dtype }, t("dp_on_double_click").replace(/:$/, "")), dtypeSel, dhintHost),
+    h("div", null, h("label", { class: "lab", for: id.dvalue }, t("dp_insp_value")), dblHost)];
+  const tog = triggers ? toggleRows(a, typeSelect, valueEditor, touch, (on) => {
+    for (const c of [...dblCells, ...(trig ? trig.cells : [])]) c.hidden = on;
+    if (onToggle) onToggle(on);
+  }) : null;
 
   const el = h("div", { class: "actform", style: "display:contents" },
     h("div", null, h("label", { class: "lab", for: id.type }, t("dp_insp_action")), typeSel, hintHost),
     h("div", null, h("label", { class: "lab", for: id.value }, t("dp_insp_value")), valHost),
-    h("div", null, h("label", { class: "lab", for: id.dtype }, t("dp_on_double_click").replace(/:$/, "")), dtypeSel, dhintHost),
-    h("div", null, h("label", { class: "lab", for: id.dvalue }, t("dp_insp_value")), dblHost),
+    tog ? tog.cells : null,
+    dblCells,
     trig ? trig.cells : null);
+  if (tog) tog.apply();
 
   // The report may come after the form is built, and changes after an installation.
   drawHints();
@@ -791,10 +803,55 @@ export function actionForm({ types, value, onChange, pages = [], newPage = true,
     out.double = st.dtype === "none" ? { type: "none", action: "" } : dbl;
     if (chain) out.actions = chain.map((x) => ({ ...x }));
     if (trig) Object.assign(out, trig.read());
+    if (tog) {
+      out.toggle = tog.read();
+      if (out.toggle) {
+        // a toggle key has no double press, hold, release or repeat
+        out.double = { type: "none", action: "" };
+        if (trig) Object.assign(out, { hold: { type: "none", action: "" }, release: { type: "none", action: "" }, repeat: { every: 0 } });
+      }
+    }
     return out;
   }
 
   return { el, value: read };
+}
+
+/** The "two states" cells of a key (core/devices/displaypad/pages.py, get_toggle_action): the switch with its
+ *  help, and the second state's action (any type but "page"). `mode(on)` hides what a toggle key does not have.
+ *  read() -> {type, action, image?} while on (image: the stored second picture), else false. */
+function toggleRows(a, typeSelect, valueEditor, touch, mode) {
+  const t0 = a.toggle && typeof a.toggle === "object" && typeof a.toggle.type === "string" ? a.toggle : null;
+  const own = t0 && t0.type !== "page";
+  const st = { on: !!t0, type: own ? t0.type : "none", value: own ? t0.action || "" : "" };
+  let ed;
+  const host = h("div");
+  const typeSel = typeSelect("ins-ttype", st.type, () => { st.type = typeSel.value; st.value = ""; build(); touch(); }, t("dp_toggle_action"));
+  // No page switch as the second action (it would need the page target bookkeeping).
+  for (const o of [...typeSel.querySelectorAll('option[value="page"]')]) o.remove();
+  function build() { clear(host); ed = valueEditor(st.type, st.value, st.value, () => { st.value = ed.get().value; touch(); }, "ins-tval", true); host.append(ed.el); }
+  build();
+  const box = h("input", { type: "checkbox", id: "ins-toggle" });
+  box.checked = st.on;
+  const rowType = h("div", null, h("label", { class: "lab", for: "ins-ttype" }, t("dp_toggle_action")), typeSel);
+  const rowVal = h("div", null, h("label", { class: "lab", for: "ins-tval" }, t("dp_insp_value")), host);
+  function apply() { rowType.hidden = rowVal.hidden = !st.on; mode(st.on); }
+  box.addEventListener("change", () => { st.on = box.checked; apply(); touch(); });
+  const cells = [
+    h("div", { class: "wide" }, h("label", { class: "check" }, box, h("span", null, t("dp_toggle_key"))),
+      h("p", { class: "help", style: "margin:4px 0 0" }, t("dp_toggle_help"))),
+    rowType, rowVal,
+  ];
+  return {
+    cells,
+    apply,
+    read: () => {
+      if (!st.on) return false;
+      const out = { type: st.type, action: st.type === "none" ? "" : ed.get().value };
+      if (t0 && typeof t0.image === "string" && t0.image) out.image = t0.image;
+      return out;
+    },
+  };
 }
 
 /** The hold, release and repeat cells of a key (core/devices/displaypad/pages.py): a type menu and a value for the

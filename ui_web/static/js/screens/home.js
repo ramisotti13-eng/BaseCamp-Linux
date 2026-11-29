@@ -15,6 +15,7 @@ const LINKS = {
 };
 
 let scope = null;
+let vpads = [];          // vpads.list: the virtual pads, for their card
 
 function card(d) {
   const present = devices.isPresent(d.id);
@@ -45,15 +46,28 @@ const VPAD_ART =
   [0, 1, 2, 3].map((r) => [0, 1, 2].map((c) => `<rect x="${22 + c * 27}" y="${32 + r * 34}" width="22" height="22" rx="3" fill="${(r + c) % 3 ? "#3a3f4d" : "#0038e2"}"/>`).join("")).join("") +
   '<rect x="48" y="182" width="24" height="4" rx="2" fill="#5d6375"/></svg>';
 
-function vpadCard() {
+/** The virtual pads' card: the pads there are, each a link to it (#120/#119: with a DisplayPad
+ *  plugged in too), or, without pads and without a DisplayPad, the card that builds the first. */
+function vpadCard(pads) {
   const tpl = document.createElement("template");
   tpl.innerHTML = VPAD_ART;   // our own static drawing, no user data
   const svg = tpl.content.firstChild;
   svg.setAttribute("class", "pic");
-  return h("section", { class: "dev vpcard", "aria-label": t("vp_home_title") },
-    h("div", { class: "acc" }), h("div", { class: "eyebrow h" }, t("vp_home_eyebrow")), h("h2", { class: "name h" }, t("vp_home_title")),
+  if (!pads.length) {
+    return h("section", { class: "dev vpcard", "aria-label": t("vp_home_title") },
+      h("div", { class: "acc" }), h("div", { class: "eyebrow h" }, t("vp_home_eyebrow")), h("h2", { class: "name h" }, t("vp_home_title")),
+      svg,
+      h("a", { class: "cta", href: "#/displaypad/pads" }, icon("plus"), t("vp_home_btn")));
+  }
+  const shown = pads.slice(0, 3);
+  const more = pads.length - shown.length;
+  return h("section", { class: "dev vpcard", "aria-label": t("vp_rail") },
+    h("div", { class: "acc" }), h("div", { class: "eyebrow h" }, t("home_type_vpads")), h("h2", { class: "name h" }, t("vp_rail")),
+    h("ul", { class: "vplinks" },
+      shown.map((p) => h("li", null, h("a", { href: "#/displaypad/pads/" + encodeURIComponent(p.id) }, p.name || p.id))),
+      more > 0 ? h("li", { class: "more" }, t("vp_home_more", { n: more })) : null),
     svg,
-    h("a", { class: "cta", href: "#/displaypad/pads" }, icon("plus"), t("vp_home_btn")));
+    h("a", { class: "cta", href: "#/displaypad/pads" }, icon("wrench"), t("home_customize"), h("span", { class: "sr-only" }, " " + t("vp_rail"))));
 }
 
 function mkSvg(id) {
@@ -100,7 +114,7 @@ function render(el, version) {
   clear(el);
   const list = devices.DEVICES.filter((d) => devices.isPresent(d.id));
   const cards = list.map(card);
-  if (!devices.isPresent("displaypad")) cards.push(vpadCard());
+  if (vpads.length || !devices.isPresent("displaypad")) cards.push(vpadCard(vpads));
   el.append(h("div", { class: "home" },
     list.length ? null : h("p", { class: "home-empty" }, t("home_no_devices")),
     deniedNotice(),
@@ -114,6 +128,12 @@ function render(el, version) {
       h("span", { class: "ver" }, version ? t("home_version", { ver: version }) : ""))));
 }
 
+async function loadVpads() {
+  if (bc.remote) return [];       // a phone's home is the pads screen anyway
+  const r = await bc.call("vpads.list");
+  return r && r.ok && Array.isArray(r.pads) ? r.pads : [];
+}
+
 async function getVersion() {
   if (bc.remote) return "";       // a phone does not ask the PC's control socket
   for (const cmd of ["control.ping", "app.version"]) {
@@ -125,11 +145,14 @@ async function getVersion() {
 
 export async function mount(el) {
   scope = makeScope();
+  vpads = [];
   let version = "";
   render(el, version);
   scope.add(devices.onChange(() => render(el, version)));
   scope.add(devices.onPhotos(() => render(el, version)));
-  version = await getVersion();
+  const [v, pads] = await Promise.all([getVersion(), loadVpads()]);
+  version = v;
+  vpads = pads;
   if (scope.alive) render(el, version);
 }
 

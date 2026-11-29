@@ -81,7 +81,7 @@ def refuse_real_profile_in_test(config_dir, argv0=None, environ=None, real=None)
                          "tools/run_tests.ps1 or tools/run_tests.sh" % (name, config_dir))
 
 def runtime_dir():
-    """A per-user directory for short-lived files that need not survive a
+    r"""A per-user directory for short-lived files that need not survive a
     reboot, or None where there is none we can trust.
 
     On Linux that is $XDG_RUNTIME_DIR, which is memory; config.py checks its

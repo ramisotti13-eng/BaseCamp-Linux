@@ -37,7 +37,7 @@ export function padTypes(types) {
   return types.slice();
 }
 
-export async function mount(el) {
+export async function mount(el, opts) {
   // The screen's own scope: a later await still sees it ended after unmount() let go of it.
   const sc = scope = makeScope();
   const fr = frame(el, "pads", true);
@@ -48,6 +48,8 @@ export async function mount(el) {
     wins: new Set(),                      // the pads in a window of their own
     comp: { enabled: false, connected: false, vpads: [] },   // companion.given: pads given to Companion
   };
+  // #/displaypad/pads/<id> (a pad's link on the home page) opens that pad.
+  if (opts && opts.id) { try { S.sel = decodeURIComponent(opts.id); } catch (e) { /* a broken link opens the first pad */ } }
   const given = (id) => S.comp.enabled && S.comp.vpads.includes(id);
   // A feature switched on or off elsewhere (the Dashboard button sits in the bar).
   sc.add(features.onChange(() => { if (S.pad) renderBar(); }));

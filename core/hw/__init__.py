@@ -6,6 +6,7 @@ find_usb returns a HidUsbDevice (hidusb.py); claim takes a named mutex so that, 
 the kernel's claim on Linux, one process at a time drives an interface.
 """
 import errno
+import os
 
 from core import brand
 from core.platform import IS_WINDOWS
@@ -82,7 +83,12 @@ def driver_bound(vid, pid, iface):
 
 def _mutex_name(vid, pid, iface):
     # KEEP: the old prefix (core/brand.py WIN_OBJECT_PREFIX).
-    return brand.WIN_OBJECT_PREFIX + "%04x-%04x-%d" % (vid, pid, iface)
+    name = brand.WIN_OBJECT_PREFIX + "%04x-%04x-%d" % (vid, pid, iface)
+    # A test run (tools/run_tests.ps1) claims names of its own: the installed app running beside
+    # it holds the real devices' names, and a test must neither fail on nor take them.
+    if os.environ.get("BASECAMP_TEST_RUNNER"):
+        name += "-test"
+    return name
 
 
 def _kernel32():

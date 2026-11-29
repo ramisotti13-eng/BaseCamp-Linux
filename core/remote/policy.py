@@ -401,7 +401,7 @@ def status_pictures(action, _depth=0):
                         out.append(v)
     for chain in ("actions", "extra"):
         out += status_pictures(action.get(chain), _depth + 1)
-    for sub in ("double", "hold", "release"):
+    for sub in ("double", "hold", "release", "toggle"):
         out += status_pictures(action.get(sub), _depth + 1)
     if t == "set_key":
         target = _set_key_target(action.get("action"))
@@ -436,7 +436,7 @@ def set_key_status_pictures(action, _depth=0):
         return out
     for chain in ("actions", "extra"):
         out += set_key_status_pictures(action.get(chain), _depth + 1)
-    for sub in ("double", "hold", "release"):
+    for sub in ("double", "hold", "release", "toggle"):
         out += set_key_status_pictures(action.get(sub), _depth + 1)
     if action.get("type") == "set_key":
         target = _set_key_target(action.get("action"))
@@ -450,7 +450,8 @@ def has_shell(action, _depth=0):
     """True when `action` (an action dict, or a list of them) would set or
     run a command anywhere (see command_type): its type, its `actions`
     (or `extra`) chain, its `double` press, its `hold` and `release`
-    actions, or the action a `set_key` writes."""
+    actions, a toggle key's second action, or the action a `set_key`
+    writes."""
     if _depth > _MAX_DEPTH:
         return True
     if isinstance(action, (list, tuple)):
@@ -463,7 +464,7 @@ def has_shell(action, _depth=0):
     for chain in ("actions", "extra"):
         if has_shell(action.get(chain), _depth + 1):
             return True
-    for sub in ("double", "hold", "release"):
+    for sub in ("double", "hold", "release", "toggle"):
         if has_shell(action.get(sub), _depth + 1):
             return True
     if t == "set_key":
@@ -592,7 +593,8 @@ def _action_of(cmd, params):
     if cmd == "displaypad.set_action":
         return {"type": params.get("type", "none"), "action": params.get("action", ""),
                 "actions": params.get("extra"), "double": params.get("double"),
-                "hold": params.get("hold"), "release": params.get("release")}
+                "hold": params.get("hold"), "release": params.get("release"),
+                "toggle": params.get("toggle")}
     return params.get("action")
 
 
@@ -739,6 +741,13 @@ def check_call(cmd, params, *, allow_shell, allow_locked, locked, image_ok,
             if "picture" in kinds:
                 return "that picture cannot be used from a phone"
             return "that file cannot be used from a phone"
+    if cmd == "displaypad.set_action":
+        # A toggle key's second picture: kept by its path, like a status
+        # key's, so a picture a phone may name and never an upload.
+        tog = params.get("toggle")
+        pic = tog.get("image") if isinstance(tog, dict) else None
+        if pic not in (None, "") and not _path_ok(pic, ("picture",), image_ok, path_ok):
+            return "that picture cannot be used from a phone"
     if cmd in _STATUS_PIC_KINDS:
         for value in status_pictures(_action_of(cmd, params)):
             if not _path_ok(value, _STATUS_PIC_KINDS[cmd], image_ok, path_ok):
