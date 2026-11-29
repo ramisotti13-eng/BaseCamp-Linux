@@ -145,7 +145,7 @@ class DisplayPadService(Service):
         self.animating = False
         self.startup_busy = False  # the start-up picture is being written
         self._upload_deferred = False   # a start_upload waits for the running worker
-        self.panel_shown = False   # the panel holds a fullscreen picture (its gaps need blanking)
+        self.panel_shown = False   # the panel holds a fullscreen picture or an area (its gaps need blanking)
         # Set by a page switch while it waits for the device worker to yield
         # the pad; cleared in _finish(), or where a switch has nothing to send.
         self.page_switch_waiting = False
@@ -1650,6 +1650,7 @@ class DisplayPadService(Service):
                             # a wake-up for the areas: written here, between GIF frames
                             for rect, abgr in self._areas_to_write(self.model.plugin_key_slots()):
                                 self.transport.upload_panel(usb_dev, hid_dev, *rect, abgr)
+                                self.panel_shown = True   # the gaps hold it: the next page blanks them
                             continue
                         _allowed = self.model.plugin_key_slots()
                         if (not new_frames and _allowed is not None
@@ -2249,6 +2250,10 @@ class DisplayPadService(Service):
             self.transport.upload_button(usb_dev, hid_dev, ki, bgr, key_events)
         for rect, bgr in areas:
             self.transport.upload_panel(usb_dev, hid_dev, *rect, bgr, key_events)
+            # The picture is in the gaps between the keys too, which a page
+            # upload does not write: the next page blanks the panel first
+            # (ren saw Now Playing behind the keys of Main).
+            self.panel_shown = True
         self._dispatch_plugin_key_events(key_events)
 
     def _dispatch_plugin_key_events(self, events):

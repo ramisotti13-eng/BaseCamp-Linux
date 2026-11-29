@@ -23,6 +23,7 @@ export async function mount(el) {
   const S = {
     pages: [], current: 0, view: 0, keys: new Map(),   // page id -> [{idx, image, action}]
     types: FALLBACK_TYPES, sel: null, draft: null, dirty: false,
+    ready: false,                                      // the pages, keys and action types are loaded
     imgs: new Map(),                                   // "page:idx" -> {path, url}
     present: null, padPhoto: null,
     fs: new Map(),                                     // page id -> {kind: "gif"|"picture", path} (the page's fullscreen)
@@ -337,6 +338,9 @@ export async function mount(el) {
   }
 
   async function selectKey(i) {
+    // Not before the keys and the action types are there: the editor showed "None" for a key clicked in
+    // the first moment, and Apply then overwrote its action.
+    if (!S.ready) return;
     if (S.sel !== i && S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
     S.sel = i; S.dirty = false; S.draft = makeDraft(keyOf(i));
     renderPad(); renderInspector();
@@ -585,6 +589,7 @@ export async function mount(el) {
   const [, tr] = await Promise.all([loadPages(), bc.call("displaypad.action_types"), loadCompanion()]);
   if (!scope.alive) return;
   S.types = parseTypes(tr);
+  S.ready = true;
   renderAll();
   // The phone's long press (remote.html): that page and key, if the page is still there.
   let want = null;

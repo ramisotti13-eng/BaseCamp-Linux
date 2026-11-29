@@ -18,11 +18,25 @@ Mountain Base Camp is only available on Windows. This project brings device cont
   <img src="docs/4.0/home.png" alt="BaseCamp Linux 4.0: the home page with every device" width="900"/>
 </p>
 
-**New in 4.1.0:** a Media key action (play, skip, volume from a list), hold / release / repeat on DisplayPad keys, copy and swap keys, a DisplayPad screensaver, smoother fullscreen GIFs, Now Playing over a block of keys and plugin pages. See the [changelog](CHANGELOG.md).
+**New in 4.1:** media keys picked from a list, hold / let go / repeat on DisplayPad keys, Now Playing across a block of keys, a DisplayPad screensaver and more. See [What's new in 4.1](#whats-new-in-41).
 
 **Since 4.0.1: a Windows version.** The same app also runs on Windows 10 and 11, as a replacement for Mountain's Base Camp there; on Windows it is called **Alpenglow**. See [Windows](#windows).
 
 All screenshots in this README come from the demo mode (`--demo`): made-up devices and a throw-away configuration.
+
+---
+
+## What's new in 4.1
+
+- **Media keys from a list.** A key type "Media": play / pause, next, previous, louder, quieter, mute. It talks to the player that is playing (a video in the browser, Spotify, any MPRIS player), Wayland included. Louder and quieter repeat while the key is held. See [Key actions](#key-actions).
+- **Hold, let go, repeat.** A DisplayPad key can do something else when held, something when let go (push to talk), and repeat while held. See [Hold, let go, repeat](#hold-let-go-repeat).
+- **Now Playing across a block of keys.** Cover and track over 2x2, 2x4, a row or the whole pad, the gaps between the keys included. See [Now Playing over several keys](#now-playing-over-several-keys).
+- **Copy, paste and swap keys.** Copy a key to another one (or to a virtual pad), drag a key onto another to swap them.
+- **DisplayPad screensaver** and **smoother fullscreen GIFs**. See [Settings tab](#settings-tab).
+- **Sound output key** (Linux): switch the sound to the headset, the speakers or the next output.
+- **Plugin pages.** A plugin can show a page of its own in the window, without the classic interface. See [Plugins](#plugins).
+
+Everything new is listed in the [changelog](CHANGELOG.md).
 
 ---
 
@@ -331,16 +345,39 @@ The DisplayPad has twelve keys with a display each. It is one display of 800 x 2
 - **Per-page timeout.** A page can return to another page after some seconds, or after the last key press on it.
 - **Page box.** Give a page a note and each key a short hint. When you switch to that page from a key, the tray or a script, a small box shows them. It never takes the focus, so it does not interrupt your typing.
 - **Click a key** in the picture to edit it in the inspector below: action, second action, double-click action, picture, text over the picture, hint. Right-click a key to clear it. Changes save when you press **Apply**.
-- **Pictures and GIFs.** A key takes a picture or an animated GIF from a file or from the library. One editor crops, rotates and flips a picture or every frame of a GIF. **Fullscreen** puts one picture or GIF over all twelve keys and the gaps between them; the keys keep their actions.
+- **Copy, paste, swap.** **Copy** in the inspector takes a key's action, picture and text; **Paste** puts them on another key, also on another page or a virtual pad. Drag a key onto another in the picture and the two change places.
+- **Pictures and GIFs.** A key takes a picture or an animated GIF from a file or from the library. One editor crops, rotates and flips a picture or every frame of a GIF. **Fullscreen** puts one picture or GIF over all twelve keys and the gaps between them; the keys keep their actions. A fullscreen GIF plays at its own speed and only what changes between frames is sent, so it runs smoothly where little moves.
 - **Text, clock, PC info.** A key can carry text over its picture, show a clock, or show CPU, RAM, disk, GPU or network load. See also [Live keys](#virtual-pads-and-live-keys).
 
 ### Key actions
 
 Shell command, URL, folder, program, page, OBS (scene, record, stream), macro, keypress, text, and "redefine key" (one key rewrites another key's action). Each key has three slots: the action, an optional second action that runs with it, and an optional double-click action.
 
+**Media** controls what is playing, picked from a list: play / pause, next track, previous track, louder, quieter, mute. Play / pause and the track keys go straight to the player (a video in the browser, Spotify, any MPRIS player), so they also work on Wayland, where a simulated media key often reaches nobody. Louder and quieter change the current output in 5 % steps and repeat while the key is held. **Sound output** switches where the sound goes: to one output, or on to the next of several (headset, speakers, HDMI); what is playing moves along. Both also work on the MacroPad and on virtual pads.
+
 With the optional features on, there are more types: HTTP request, MQTT message, timer, stopwatch, counter, status (mic, speaker, Caps Lock, Num Lock, OBS), switch profile, Spotify, OpenRGB and scene. Installed plugins add their own types, below a separator in the list.
 
 Keypress and Text work on X11 and Wayland (the app uses `xdotool` or `ydotool`). Shell and program actions start in their own systemd scope with a clean environment, as if you had started the program from your launcher.
+
+### Hold, let go, repeat
+
+<p align="center">
+  <img src="docs/4.0/displaypad-key-triggers.png" alt="A DisplayPad key: play / pause on a press, next track when held" width="900"/>
+</p>
+
+Below its action, a DisplayPad key has three more rows:
+
+- **When held:** another action when the key is held down for a while (you set how long). A short press still runs the key's action. Example: play / pause on a press, next track when held.
+- **When let go:** an action when the key is released. Example for push to talk: unmute the microphone on the press, mute it again when let go.
+- **Repeat while held:** the key's action again and again while it is held, every so many milliseconds. Louder and quieter do that by themselves.
+
+### Now Playing over several keys
+
+<p align="center">
+  <img src="docs/4.0/displaypad-now-playing.png" alt="Now Playing over eight keys (cover left, title, artist and progress right) and over a 2x2 block" width="760"/>
+</p>
+
+Put the bundled Now Playing action on keys that form a rectangle and the cover and the track span all of them, the gaps between the keys included. The shape decides the layout: a 2x2 block shows the cover with the title over it; a wide block (2x3 to 2x6, or a row of three or more) has the cover on the left and the title, artist, a progress bar and the time on the right, each inside the key windows. A long title scrolls. Under Settings > Plugins > Now Playing you choose whether the cover is cut to fill its place or shown whole, and how many columns it takes. The picture above was drawn by the plugin with a made-up cover; the frame between the keys is darker, as on the pad.
 
 ### Settings tab
 
@@ -350,6 +387,7 @@ Keypress and Text work on X11 and Wayland (the app uses `xdotool` or `ydotool`).
 
 - Brightness, rotation (0, 90, 180, 270 degrees, for any mounting), key debounce and the minimum time per GIF frame.
 - **Energy saving:** turn the keys off after some time without a key press.
+- **Screensaver:** after some minutes without a key press the pad shows a picture or a GIF over the whole panel. The next press brings the keys back and does nothing else.
 - **Lock screen and sleep:** while the PC is locked or asleep the pad can show a clock, your own picture or the BaseCamp logo, or turn off.
 - **Start-up picture:** the picture the pad shows when it is plugged in. Choose your own or the BaseCamp Linux logo.
 
@@ -798,12 +836,21 @@ The app also checks for plugin updates by itself, shortly after it starts and tw
 
 > Plugins that need a third-party Python package (for example DisplayPad Video, which uses `opencv-python`) only work on a source install. The AppImage ships its own bundled interpreter and cannot see packages you installed with the system `pip`.
 
+### Plugin pages
+
+<p align="center">
+  <img src="docs/4.0/plugin-page.png" alt="Settings > Plugins > Now Playing with its page" width="900"/>
+</p>
+
+A plugin can have a page under Settings > Plugins: text, pictures, progress bars, buttons, switches, sliders and lists, drawn by the window itself, so it works in the new interface without `--classic`. Now Playing uses it for the track, play / pause, mute and volume, and for its settings over several keys. How to give your plugin one is in [docs/PLUGINS.md](docs/PLUGINS.md#plugin-pages).
+
 ### Included: Now Playing
 
 A bundled **Now Playing** plugin shows what's currently playing in your browser (YouTube, Spotify, etc.) via MPRIS:
 
-- Panel with title, artist, progress bar, play/pause, volume/mute
-- Live widget on any DisplayPad button, with the album cover when the player reports one
+- A page under Settings > Plugins with the cover, title, artist, progress, play/pause and volume/mute
+- Live widget on any DisplayPad button, with the album cover when the player reports one (also from browsers installed as Flatpak)
+- Across a block of DisplayPad keys: see [Now Playing over several keys](#now-playing-over-several-keys)
 - Play/pause action type for button assignment
 - Requires `playerctl` (`sudo dnf install playerctl` / `sudo apt install playerctl` / `sudo pacman -S playerctl`)
 

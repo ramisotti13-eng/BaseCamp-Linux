@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.1.1] - 2026-11-29
+
+Fixes for 4.1.0, on Linux:
+
+- DisplayPad: after leaving a page with Now Playing over several keys, its cover stayed visible between the keys of the next page. A page change now blanks the whole panel first when a picture over several keys was on it, as it already did after a fullscreen picture.
+- DisplayPad key binding: a key clicked in the first moment after opening the page showed "None" as its action (the list of action types was not loaded yet), and Apply then overwrote the key's action. Keys can be selected once the page has loaded.
+- The README shows the new things of 4.1 in their sections, with screenshots.
+
 ## [4.1.0] - 2026-11-29
 
 New things for the DisplayPad and its keys, and pages for plugins in the window. I tested them on Nobara (KDE Plasma on Wayland) with a DisplayPad; the Windows version of 4.1.0 was built but its new parts were not tried on a Windows PC when this was written.

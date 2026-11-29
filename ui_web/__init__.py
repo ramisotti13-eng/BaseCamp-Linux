@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "static")
 REPO = os.path.dirname(HERE)
 
-_FALLBACK_VERSION = "4.1.0"
+_FALLBACK_VERSION = "4.1.1"
 
 
 def app_version():
