@@ -666,10 +666,13 @@ class DisplayPadService(Service):
         self.rotation = degrees
         _save_displaypad_rotation(degrees)
         self.model.fill_blanks()
-        # Re-upload with new rotation
+        # Re-upload with the new rotation. An upload or a GIF running now
+        # goes on with the rotation its worker read when it started, so one
+        # is booked in any case: start_upload stops a GIF and comes again
+        # once the running worker is gone.
         if not self.uploading and not self.animating:
             self.uploading = True
-            self.app.scheduler.call_later(200, self.start_upload)
+        self.app.scheduler.call_later(200, self.start_upload)
         self.publish("settings_changed", **self.settings())
 
     # ── Profiles (core/profiles.py) ───────────────────────────────────────────
@@ -1486,7 +1489,7 @@ class DisplayPadService(Service):
             panel_path = None if screen else self.model.panel_path
             if panel_path:
                 self._run_panel(usb_dev, hid_dev, panel_path, rot)
-                self.app.scheduler.call_soon(self._finish, True, "")
+                self.app.scheduler.call_soon(self._finish, True, "", threading.current_thread())
                 return
             if self.panel_shown:
                 self.transport.upload_panel(usb_dev, hid_dev, 0, 0, protocol.PANEL_W - 1,
@@ -1533,7 +1536,7 @@ class DisplayPadService(Service):
 
             if not animated:
                 self._write_pending_brightness(hid_dev)
-                self.app.scheduler.call_soon(self._finish, True, "")
+                self.app.scheduler.call_soon(self._finish, True, "", threading.current_thread())
                 return
 
             for n, (key_index, frames) in enumerate(sorted(animated.items())):
@@ -1636,7 +1639,7 @@ class DisplayPadService(Service):
             # whole page with it (#104). It is tried again, from the top.
             self._retry_upload(e, min(1000 * (1 + _retry), 5000), _retry)
         else:
-            self.app.scheduler.call_soon(self._finish, True, "")
+            self.app.scheduler.call_soon(self._finish, True, "", threading.current_thread())
         finally:
             self.transport.close_interfaces(usb_dev, hid_dev)
             self.usb_lock.release()
@@ -1699,17 +1702,26 @@ class DisplayPadService(Service):
             print(f"[DisplayPad] upload failed ({err}), trying again", flush=True)
             self.app.scheduler.call_later(delay_ms, self.start_upload, retry + 1)
             return
-        self.app.scheduler.call_soon(self._finish, False, str(err))
+        self.app.scheduler.call_soon(self._finish, False, str(err), threading.current_thread())
 
-    def _finish(self, success, err):
-        self.uploading = False
-        self.animating = False
-        # A page switch waiting on this upload can stop yielding the device to
-        # the plugin worker now that it's done.
-        self.page_switch_waiting = False
-        # Any plugin images that queued up while this upload held the device
-        # get picked up by the persistent plugin worker on its next poll
-        # (at most 0.2s later) — nothing to kick off explicitly here anymore.
+    def _finish(self, success, err, worker=None):
+        """An upload ended (on the scheduler). `worker` is the thread that
+        ran it, None for one without a page worker (the start-up picture)."""
+        # A worker that has been followed already leaves the flags alone:
+        # start_upload starts the next one as soon as the old thread is gone,
+        # and a scheduler running late reaches that start before this call.
+        # The flags are the new worker's then. Clearing them left a GIF
+        # playing that nothing would stop, so every later change to the page
+        # waited for it for ever and never reached the pad.
+        if worker is None or worker is self.anim_thread:
+            self.uploading = False
+            self.animating = False
+            # A page switch waiting on this upload can stop yielding the device to
+            # the plugin worker now that it's done.
+            self.page_switch_waiting = False
+            # Any plugin images that queued up while this upload held the device
+            # get picked up by the persistent plugin worker on its next poll
+            # (at most 0.2s later): nothing to kick off explicitly here anymore.
         self.publish("upload_finished", ok=bool(success), error=str(err or ""))
 
     # ── The pad coming and going ──────────────────────────────────────────────
@@ -2060,7 +2072,9 @@ class DisplayPadService(Service):
             self._track_keys(evt, downs)
 
     def _restart_for_gif(self):
-        if not self.animating and not self.uploading:
+        # A running GIF worker takes the queued frames itself; a running
+        # still upload does not, start_upload comes again after it.
+        if not self.animating:
             self.app.scheduler.call_later(100, self.start_upload)
 
     def _log_plugin_error(self, e):
@@ -2256,9 +2270,10 @@ class DisplayPadService(Service):
                                           target=target, icon=icon, double=double)
         # Only the visible page drives the device upload. A label drawn for a
         # key of a sub-page on the pad asks for one of its own, as it did.
+        # Booked even while an upload or a GIF runs: its worker read the
+        # page when it started and would send the key as it was.
         for _ in range(int(res.label_drawn) + int(res.current)):
-            if not self.uploading and not self.animating:
-                self.app.scheduler.call_later(200, self.start_upload)
+            self.app.scheduler.call_later(200, self.start_upload)
         if res.current:
             self.schedule_service_sync()
         self.publish("key_changed", page=page, idx=idx, origin=origin)
@@ -2284,7 +2299,9 @@ class DisplayPadService(Service):
                 print(f"[DisplayPad] key {key_index + 1}: cannot read {path!r} ({e})")
             else:
                 self.upload_queue.put((key_index, bgr, frames, self.model.current_page))
-        elif not self.uploading:
+        else:
+            # Also while a still upload runs: its worker read the page when
+            # it started. start_upload comes again once it is done.
             self.app.scheduler.call_later(100, self.start_upload)
         return frames
 
@@ -2303,7 +2320,8 @@ class DisplayPadService(Service):
                     print(f"[DisplayPad] key {idx + 1}: cannot draw text ({e})")
                 else:
                     self.upload_queue.put((idx, bgr, frames, page))
-            elif not self.uploading:
+            else:
+                # Also while a still upload runs (set_button_image).
                 self.app.scheduler.call_later(100, self.start_upload)
         self.publish("key_changed", page=page, idx=idx, origin=origin)
 
@@ -2331,7 +2349,8 @@ class DisplayPadService(Service):
                 model.clear_key_image(idx)
                 if self.animating:
                     self.upload_queue.put((idx, protocol.BLANK_BGR, None, page))
-                elif not self.uploading:
+                else:
+                    # Also while a still upload runs (set_button_image).
                     self.app.scheduler.call_later(100, self.start_upload)
             shown = model.images.get(str(idx))
         else:

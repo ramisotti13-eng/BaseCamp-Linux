@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.1] - 2026-11-29
+
+**A Windows version.** The same app now runs on Windows 10 and 11, as a replacement for Mountain's Base Camp; there it is called **Alpenglow** (a setup and a portable zip, both unsigned). It drives the devices through the drivers Windows has; key actions, text and macros, volume and mute, now playing and the Spotify keys, music lighting, lock and sleep work there too. Settings > System can stop Mountain's Base Camp (its service is set to manual start) and give it back. Tested on one Windows 11 PC with an Everest Max, a Makalu 67 and a DisplayPad; the Everest 60, the MacroPad and the Makalu Max were not tested on Windows. Its source is the branch `windows`; the Linux AppImage is built from `main`, which has only the fixes below.
+
+Four fixes:
+
+- After you changed keys while a GIF key was playing, the pad could stop taking any further key change: the keys stayed as they were and the app reported the pad as idle, until the animation was stopped. A late "upload finished" from the previous upload ended the state of the next one.
+- A change made while a page was being sent to the pad (a key's text, picture or label, the rotation) could stay old on the pad; on a page with a GIF key a rotation change or a saved key label was never sent. Such changes now always send the page again.
+- Plugins: after a plugin update the badge on Plugins under the gear stayed at 1 until the next update check, although the list already showed the new version (#118).
+- The home page could say "No device is plugged in" after a start although the devices worked, until one was plugged in again: the first device scan could finish while the page was still asking for the device list, and its result was lost (#119).
+
 ## [4.0.0] - 2026-11-28
 
 4.0.0 is the release after three betas. I tested it on Nobara (KDE Plasma on Wayland, an Nvidia card) with an Everest Max (ISO German), a Makalu 67 and a DisplayPad. The Everest 60, the MacroPad and the Makalu Max were only tested against simulated devices. Not tested: GNOME, Ubuntu, other graphics cards. There is one AppImage, built on Debian; it runs on Fedora and Arch too, and the AUR package `basecamp-linux` installs it. **Back up `~/.config/mountain-time-sync` before the first start** (`cp -a ~/.config/mountain-time-sync ~/mts-backup`): 4.0 reads and writes the same files as 3.x, and takes your 3.x profiles over once. It also saves the small files itself, once, to `mountain-time-sync-backup-before-4.0.zip` beside the folder; your own copy keeps the picture libraries too. A 3.x installation gets 4.0 from its in-app update, as the whole AppImage; 3.2.5 saves the settings before it replaces the AppImage. New optional features (Spotify, OpenRGB, Companion, scenes, Home Assistant, lighting effects, game mode and others) are off on a new install and are switched on under Settings > Features; only the system check is on. A 3.x configuration keeps on what it already uses. The screenshots in the README show the new interface (taken in the demo mode, in English).

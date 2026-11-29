@@ -23,8 +23,13 @@ function apply(p) {
 }
 
 export async function init() {
-  apply(await bc.call("devices.state"));
-  bc.on("devices.changed", (_t, p) => { apply(p); refreshMakalu(); });
+  // Listen before asking (#119): the first scan can land while devices.state is on its way back, and the
+  // scan reports only changes, so a missed event left "No device is plugged in" until a replug. A reply
+  // older than an event that came meanwhile is not applied.
+  let heard = false;
+  bc.on("devices.changed", (_t, p) => { heard = true; apply(p); refreshMakalu(); });
+  const first = await bc.call("devices.state");
+  if (!heard) apply(first);
   bc.on("makalu.presence", () => refreshMakalu());
   // A pad made or deleted changes whether the DisplayPad's tab is in the top bar.
   bc.on("vpads.changed", (_t, p) => { if (!p || !p.what || p.what === "list") refreshVirtualPads(); });

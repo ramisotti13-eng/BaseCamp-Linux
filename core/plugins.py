@@ -786,6 +786,13 @@ class PluginHost(Service):
         pm._instances.pop(pid, None)
         pm._errors.pop(pid, None)
         self.publish("changed", id=pid, change="uninstalled")
+        self._recount()
+
+    def _recount(self):
+        """Count the updates again against the index already fetched, after
+        the installed versions changed (#118: the badge stayed at 1 after the
+        update, until the next index check). Announces nothing."""
+        self.note_index(self.available)
 
     # ── Installing ─────────────────────────────────────────────────────────
     def install_from_folder(self, src):
@@ -840,6 +847,7 @@ class PluginHost(Service):
         except Exception as e:
             raise PluginInstallError("failed", label, str(e)) from e
         self.publish("changed", id=pid, change="installed")
+        self._recount()
         return pid
 
     def fetch_plugin(self, url):

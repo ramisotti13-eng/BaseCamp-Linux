@@ -8,7 +8,7 @@
 
 Mountain Base Camp is only available on Windows. This project brings device control for the **Everest Max keyboard**, **Everest 60 keyboard**, **Makalu 67 mouse**, **DisplayPad** and **MacroPad** to Linux: display control, RGB lighting, key actions, monitor metrics, DPI, button remapping, pages, scenes, profiles and OBS integration. The **Makalu Max** mouse is detected; its settings are being worked on.
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue) ![Platform](https://img.shields.io/badge/Platform-Linux-black) ![License](https://img.shields.io/badge/License-GPL%20v3%20%2B%20Non--Commercial-red)
+![Python](https://img.shields.io/badge/Python-3.10+-blue) ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-black) ![License](https://img.shields.io/badge/License-GPL%20v3%20%2B%20Non--Commercial-red)
 
 <p align="center">
   <a href="https://ko-fi.com/D1D61WIJRD"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" /></a>
@@ -17,6 +17,8 @@ Mountain Base Camp is only available on Windows. This project brings device cont
 <p align="center">
   <img src="docs/4.0/home.png" alt="BaseCamp Linux 4.0: the home page with every device" width="900"/>
 </p>
+
+**New in 4.0.1: a Windows version.** The same app also runs on Windows 10 and 11, as a replacement for Mountain's Base Camp there; on Windows it is called **Alpenglow**. See [Windows](#windows).
 
 All screenshots in this README come from the demo mode (`--demo`): made-up devices and a throw-away configuration.
 
@@ -40,7 +42,7 @@ All screenshots in this README come from the demo mode (`--demo`): made-up devic
 ## Contents
 
 - [Device compatibility](#device-compatibility)
-- [Installation](#installation)
+- [Installation](#installation) (Linux and [Windows](#windows))
 - [First start and the classic interface](#first-start-and-the-classic-interface)
 - [DisplayPad](#displaypad)
 - [Keyboard: Everest Max](#keyboard-everest-max)
@@ -154,6 +156,18 @@ machine, the classic one starts by itself and says why. See [First start and the
 > ```
 
 ---
+
+### Windows
+
+The Windows version (Windows 10 and 11, 64 bit) is the same app, called **Alpenglow** there.
+
+1. Download `Alpenglow-<version>-setup.exe` from the **[latest release](../../releases/latest)** and start it. It installs for your user only, no administrator rights needed.
+2. Windows SmartScreen may say "Windows protected your PC", because the setup is not signed. Click **More info**, then **Run anyway**.
+3. Mountain's own Base Camp must not run at the same time (both would drive the devices). Alpenglow shows it under **Settings > System**: **Stop Mountain's Base Camp** stops its service and sets it to manual start (Windows asks for administrator rights once); **Give Mountain's Base Camp back** undoes that.
+
+No driver is needed: the devices use the drivers Windows has. The window needs the Microsoft Edge WebView2 runtime, which Windows 10 and 11 already have. Updates come from the app itself, as on Linux. The settings are in `%APPDATA%\mountain-time-sync`. There is also a portable zip (`Alpenglow-<version>-portable.zip`): unpack it anywhere and start `Alpenglow.exe`; it only tells you about a new version.
+
+The Windows build is made from the branch [`windows`](../../tree/windows); `main` is the Linux version of the same release.
 
 ### Build the AppImage yourself
 
