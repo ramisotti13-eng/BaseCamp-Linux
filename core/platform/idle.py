@@ -14,6 +14,13 @@ with `gdbus call`, and the first that answers is kept:
 
 Every call blocks up to TIMEOUT_S: call these off the scheduler. `run` and
 `which` are seams for the tests.
+
+Windows has one source, GetLastInputInfo (idle_win.py):
+
+  lastinput the tick count of the session's last input. `last_input` is
+            its seam for the tests (a function giving idle seconds or None).
+
+`sources` picks the sources to try (default: this system's).
 """
 import os
 import re
@@ -21,6 +28,7 @@ import shutil
 import subprocess
 import time
 
+from core.platform import IS_WINDOWS
 from core.platform.session import LOGIN1, SCREENSAVER, own_session_path
 
 TIMEOUT_S = 2.0
@@ -47,11 +55,17 @@ def _gdbus(run, gdbus, bus, dest, path, method, args=(), environ=None, timeout=T
     return (out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out or "")).strip()
 
 
+LINUX_SOURCES = ("mutter", "saver", "logind")
+WINDOWS_SOURCES = ("lastinput",)
+
+
 class IdleReader:
-    SOURCES = ("mutter", "saver", "logind")
+    SOURCES = WINDOWS_SOURCES if IS_WINDOWS else LINUX_SOURCES
 
     def __init__(self, run=subprocess.run, which=shutil.which, environ=None,
-                 session_path=None, now=time.time):
+                 session_path=None, now=time.time, sources=None, last_input=None):
+        self.sources = tuple(self.SOURCES if sources is None else sources)
+        self._last_input = last_input
         self._run = run
         self._which = which
         self._environ = os.environ if environ is None else environ
@@ -68,6 +82,15 @@ class IdleReader:
 
     def _read(self, name):
         """Idle seconds from source `name`, or None."""
+        if name == "lastinput":
+            read = self._last_input
+            if read is None:
+                from core.platform.idle_win import idle_seconds as read
+            try:
+                got = read()
+            except Exception:
+                return None
+            return None if got is None else max(0.0, float(got))
         gdbus = self._gdbus_path()
         if not gdbus:
             return None
@@ -105,7 +128,7 @@ class IdleReader:
     def probe(self):
         """Try the sources in order; keep and return the first that answers."""
         self.source = None
-        for name in self.SOURCES:
+        for name in self.sources:
             if self._read(name) is not None:
                 self.source = name
                 break

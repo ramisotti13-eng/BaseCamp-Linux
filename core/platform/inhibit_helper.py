@@ -17,7 +17,9 @@ def main():
         reply = bus.call_sync(
             "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications", "Inhibit",
-            GLib.Variant("(ssa{sv})", ("BaseCamp", "Game mode", {})),
+            # The application name the desktop shows (core/brand.py NAME; this
+            # file runs on its own with the system python3, without the core).
+            GLib.Variant("(ssa{sv})", ("Alpenglow", "Game mode", {})),
             GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 3000, None)
         cookie = reply.unpack()[0]
     except Exception as e:

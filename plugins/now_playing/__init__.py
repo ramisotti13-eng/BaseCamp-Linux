@@ -1,4 +1,5 @@
-"""Now Playing -- shows current browser media (YouTube, Spotify, etc.) via MPRIS/playerctl."""
+"""Now Playing -- shows current browser media (YouTube, Spotify, etc.) via MPRIS/playerctl,
+or on Windows via the system's media session (core/platform/media.sessions())."""
 import subprocess
 import threading
 import os
@@ -90,8 +91,9 @@ def _load_art(url):
     art = None
     try:
         if url.startswith("file://"):
-            from urllib.parse import unquote, urlparse
-            art = Image.open(unquote(urlparse(url).path))
+            from urllib.parse import urlparse
+            from urllib.request import url2pathname   # file:///C:/x.png on Windows too
+            art = Image.open(url2pathname(urlparse(url).path))
         elif url.startswith(("http://", "https://")) and _art_host_allowed(url):
             import io as _io
             from urllib.request import urlopen
@@ -180,6 +182,27 @@ def _pactl(*args):
         return ""
 
 
+def _sessions():
+    """The system's media sessions where there is no MPRIS (Windows), or
+    None: then playerctl is asked."""
+    try:
+        from core.platform import media
+        return media.sessions()
+    except Exception:
+        return None
+
+
+def _play_pause():
+    src = _sessions()
+    if src is None:
+        _playerctl("play-pause")
+        return
+    try:
+        src.control("play_pause")
+    except Exception:
+        pass
+
+
 def _find_browser_sink_input():
     """Find the PulseAudio/PipeWire sink-input index for the active browser."""
     try:
@@ -203,7 +226,16 @@ def _find_browser_sink_input():
 
 
 def _get_media_info():
-    """Return dict with current media info from MPRIS."""
+    """Return dict with current media info from MPRIS (Windows: the media session)."""
+    src = _sessions()
+    if src is not None:
+        info = src.info()
+        if not info:
+            return None
+        return {"title": info.get("title", ""), "artist": info.get("artist", ""),
+                "album": info.get("album", ""), "status": info.get("status", ""),
+                "player": info.get("player", ""), "art_url": info.get("art_url", ""),
+                "duration": int(info.get("length") or 0), "position": int(info.get("position") or 0)}
     fmt = "{{title}}|||{{artist}}|||{{album}}|||{{status}}|||{{playerName}}|||{{mpris:artUrl}}|||{{mpris:length}}"
     raw = _playerctl("metadata", "--format", fmt)
     if not raw or "|||" not in raw:
@@ -283,7 +315,7 @@ class Plugin:
         ctx.register_action_type(
             type_id="now_playing",
             label="Now Playing (Play/Pause)",
-            handler=lambda val: _playerctl("play-pause")
+            handler=lambda val: _play_pause()
         )
 
         ctx.register_translations({
@@ -378,7 +410,7 @@ class Plugin:
 
         self._play_btn = ctk.CTkButton(
             ctrl, text=self.ctx.T("np_pause"), fg_color=BLUE, width=140,
-            command=lambda: _playerctl("play-pause"), **btn_style)
+            command=_play_pause, **btn_style)
         self._play_btn.pack(side="left", padx=6)
 
         self._mute_btn = ctk.CTkButton(
@@ -415,7 +447,7 @@ class Plugin:
         self._status_lbl.pack(fill="x", padx=16, pady=(4, 8))
 
         # Check if playerctl is available
-        if not _playerctl("--version"):
+        if _sessions() is None and not _playerctl("--version"):
             self._status_lbl.configure(
                 text=self.ctx.T("np_no_playerctl"), text_color=RED)
 

@@ -2,7 +2,7 @@
 
     w = NotificationWatcher(on_notify)      # on_notify(app_name, urgency), any thread
     w.start()                               # a thread of its own; False when it cannot run
-    w.state                                 # off, connecting, watching, refused, unavailable
+    w.state                                 # off, connecting, watching, refused, unavailable, unsupported
     w.stop()
 
 Programs show a notification with the `Notify` method of
@@ -19,6 +19,10 @@ Privacy: of a Notify call only the app name (the first argument) and the
 and the actions are skipped by their length without being decoded; no hint
 value but the urgency is read. Nothing of a message is logged or kept.
 
+On Windows other programs' notifications can only be read by an app with a
+package identity, which this one does not have: the watcher does not start
+there and its state is "unsupported" (no socket, no thread).
+
 dnd_active() asks whether the desktop's "do not disturb" is on: the
 `Inhibited` property of the notification server (KDE and others), else
 GNOME's `show-banners` setting; None when neither answers. It runs gdbus or
@@ -33,12 +37,14 @@ import subprocess
 import threading
 import urllib.parse
 
+from core.platform import IS_WINDOWS
+
 log = logging.getLogger("basecamp.core.notifications")
 
 NOTIFY_RULE = ("type='method_call',interface='org.freedesktop.Notifications',"
                "member='Notify'")
 NOTIFY_SIGNATURE = "susssasa{sv}i"
-STATES = ("off", "connecting", "watching", "refused", "unavailable")
+STATES = ("off", "connecting", "watching", "refused", "unavailable", "unsupported")
 MAX_MESSAGE = 128 * 1024 * 1024          # the D-Bus limit
 SETUP_TIMEOUT_S = 5.0
 RETRY_S = 10.0
@@ -374,9 +380,12 @@ class _Receiver:
 
 class NotificationWatcher:
     """`on_notify(app, urgency)` for each notification, on the watcher's
-    thread. `connect()` gives a connected socket (tests: a stand-in)."""
+    thread. `connect()` gives a connected socket (tests: a stand-in). `supported`
+    is False where the system cannot be watched (Windows, unless `connect` is
+    given): start() then says False and the state is "unsupported"."""
 
-    def __init__(self, on_notify, connect=None, uid=None, retry_s=RETRY_S):
+    def __init__(self, on_notify, connect=None, uid=None, retry_s=RETRY_S,
+                 supported=None):
         self._on_notify = on_notify
         self._connect = connect or connect_session
         self._uid = os.getuid() if uid is None and hasattr(os, "getuid") else (uid or 0)
@@ -385,6 +394,8 @@ class NotificationWatcher:
         self._thread = None
         self._sock = None
         self._lock = threading.Lock()
+        # an injected connection (tests) is a bus of its own, whatever the system
+        self._supported = (connect is not None or not IS_WINDOWS) if supported is None else supported
         self.state = "off"
 
     def alive(self):
@@ -393,6 +404,9 @@ class NotificationWatcher:
     def start(self):
         if self.alive():
             return True
+        if not self._supported:
+            self.state = "unsupported"
+            return False
         self._stop.clear()
         self.state = "connecting"
         self._thread = threading.Thread(target=self._run, daemon=True, name="notifications")
@@ -408,7 +422,8 @@ class NotificationWatcher:
         t = self._thread
         if t is not None and t is not threading.current_thread():
             t.join(2.0)
-        self.state = "off"
+        if self._supported:
+            self.state = "off"
 
     def _run(self):
         delay = self._retry_s

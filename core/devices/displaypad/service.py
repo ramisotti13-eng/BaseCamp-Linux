@@ -552,7 +552,7 @@ class DisplayPadService(Service):
 
     def _cmd_fonts(self):
         """The font families a key's text can use."""
-        return {"fonts": dpi.list_fonts(), "default": dpi.TEXT_DEFAULT_FONT}
+        return {"fonts": dpi.list_fonts(), "default": dpi.default_font()}
 
     def library(self):
         """The pictures the key picker offers (the DisplayPad library):

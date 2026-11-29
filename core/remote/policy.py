@@ -164,8 +164,10 @@ PC_ONLY = frozenset(
              "load_profile delete_profile profiles")
     # The PC window's size: nothing a phone has.
     + ["settings.set_remember_window"]
-    # Installing programs and the udev rule: a phone must never install software.
-    + _names("system.", "check install install_udev_rule setup_daemon dismiss reset_dismissed")
+    # Installing programs and the udev rule: a phone must never install software
+    # (nor stop or start Mountain's service on Windows).
+    + _names("system.", "check install install_udev_rule setup_daemon dismiss reset_dismissed "
+             "mountain_stop mountain_restore")
     # The Makalu Max read-out talks to the mouse; sending opens the PC's mail
     # program or browser.
     + _names("makalu.", "max_probe max_probe_state max_probe_preview max_probe_hide")

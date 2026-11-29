@@ -1,0 +1,22 @@
+# The Windows venv (.venv-win). hidapi, not hid: it ships hidapi.dll.
+hidapi==0.15.0
+pyusb==1.3.1
+pywebview==6.2.1
+pillow==11.3.0
+numpy==2.3.5
+psutil==7.0.0
+PyYAML==6.0.2
+packaging==25.0
+obsws-python==1.8.0
+pystray==0.19.5
+customtkinter==5.2.2
+# Core Audio: volume, mute, the apps' own volume (core/platform/audio_win.py).
+comtypes==1.5.0
+pycaw==20260927
+# Media session: now playing and the Spotify keys' player part (core/platform/media_win.py).
+# Foundation.Collections: the session list's type (IVectorView).
+winrt-runtime==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Media.Control==3.2.1
+winrt-Windows.Storage.Streams==3.2.1

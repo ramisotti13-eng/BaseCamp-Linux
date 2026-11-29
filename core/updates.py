@@ -13,6 +13,14 @@ translate: events carry codes and numbers, an interface builds the texts.
 Error codes: no_asset, no_checksum, bad_checksum, failed (message holds the
 first 80 characters of the exception).
 
+Windows: a release is offered to the installer kind only with a setup asset
+and to the portable kind only with a portable zip (names in core/brand.py,
+WIN_*); Linux installations skip a release that carries only Windows files.
+The installer kind downloads the setup and its `.sha256` (both required),
+checks it and starts it silently (update.done {kind: "setup"}); the setup
+closes the application and starts it again. The portable kind is only told
+that a release exists, with its page (UpdateInfo.page).
+
 The network goes through an ``http`` object (``get_json``, ``get_text``,
 ``open``), so tests supply one and nothing is downloaded or replaced.
 """
@@ -25,25 +33,27 @@ import threading
 import urllib.request
 from dataclasses import asdict, dataclass
 
-from core import changelog
+from core import brand, changelog
 from core.commands import CommandError
 from core.platform import install as _install
 from core.service import Service
 
 log = logging.getLogger("basecamp.core.updates")
 
-RELEASES_URL = ("https://api.github.com/repos/ramisotti13-eng/"
-                "BaseCamp-Linux/releases?per_page=20")
+#: KEEP until the repository is renamed (core/brand.py GITHUB_REPO).
+RELEASES_URL = ("https://api.github.com/repos/%s/releases?per_page=20"
+                % brand.GITHUB_REPO)
 
 
 @dataclass
 class UpdateInfo:
     version: str            # "3.3.0", no leading v
-    install_type: str       # appimage | arch | debian | source
-    url: str = ""           # what to download: source tarball, else AppImage
-    sha_url: str = ""       # checksum sidecar of the source tarball
-    kind: str = "appimage"  # "source" | "appimage"
+    install_type: str       # appimage | arch | debian | source | windows-installer | windows-portable
+    url: str = ""           # what to download: source tarball, AppImage, setup or zip
+    sha_url: str = ""       # checksum sidecar of the source tarball or the setup
+    kind: str = "appimage"  # "source" | "appimage" | "setup" | "portable"
     notes: str = ""         # the release's notes on GitHub (Markdown), cut at MAX_NOTES
+    page: str = ""          # the release's page on GitHub
 
     def as_dict(self):
         return asdict(self)
@@ -84,6 +94,48 @@ def is_prerelease(s):
     return "-" in str(s or "")
 
 
+def windows_asset(assets, which):
+    """(url, sha_url) of a release's Windows asset `which` ("setup" or
+    "portable") and of its .sha256 sidecar; "" for what is missing. The
+    names are core/brand.py's: Alpenglow-<version>-setup.exe and
+    Alpenglow-<version>-portable.zip, in any case."""
+    suffix = (brand.WIN_SETUP_SUFFIX if which == "setup" else brand.WIN_PORTABLE_SUFFIX).lower()
+    prefix = brand.WIN_ASSET_PREFIX.lower()
+    url = sha_url = ""
+    for asset in assets or []:
+        name = (asset.get("name") or "").lower()
+        if not name.startswith(prefix):
+            continue
+        if name.endswith(suffix) and not url:
+            url = asset.get("browser_download_url") or ""
+        elif name.endswith(suffix + ".sha256") and not sha_url:
+            sha_url = asset.get("browser_download_url") or ""
+    return url, sha_url
+
+
+def _has_linux_asset(assets):
+    for asset in assets or []:
+        name = (asset.get("name") or "").lower()
+        if name.endswith(".appimage") or name.startswith(OVERLAY_PREFIX):
+            return True
+    return False
+
+
+def offered_to(install_type, assets):
+    """Whether a release with `assets` is offered to `install_type`. The
+    Windows kinds need their own asset (a release made before the Windows
+    build has none); the Linux packages skip a release that brings only
+    Windows files; a start from source follows every release."""
+    if install_type == _install.WINDOWS_INSTALLER:
+        return bool(windows_asset(assets, "setup")[0])
+    if install_type == _install.WINDOWS_PORTABLE:
+        return bool(windows_asset(assets, "portable")[0])
+    if install_type == "source":
+        return True
+    has_windows = any(windows_asset(assets, w)[0] for w in ("setup", "portable"))
+    return not has_windows or _has_linux_asset(assets)
+
+
 class UrllibHttp:
     def __init__(self, user_agent):
         self.user_agent = user_agent
@@ -107,7 +159,8 @@ class UrllibHttp:
 class UpdateService(Service):
     name = "update"
 
-    def __init__(self, app, version, home=None, http=None, config_dir=None):
+    def __init__(self, app, version, home=None, http=None, config_dir=None,
+                 runner=None):
         super().__init__(app)
         self.version = version
         self.config_dir = config_dir
@@ -115,7 +168,9 @@ class UpdateService(Service):
             from core.platform.user import resolve_real_user
             home = resolve_real_user()[0]
         self.home = home
-        self.http = http or UrllibHttp("BaseCamp-Linux/%s" % version)
+        self.http = http or UrllibHttp("%s/%s" % (brand.USER_AGENT, version))
+        # subprocess.Popen for the Windows setup; tests pass a stand-in.
+        self.runner = runner
         self.info = None            # the last UpdateInfo found
 
     # ── Install type ───────────────────────────────────────────────────────
@@ -142,8 +197,10 @@ class UpdateService(Service):
         # Scan the recent release feed rather than /latest: the Latest marker
         # is a manual pin and is not necessarily the highest version. Picks
         # the release with the highest version number, skipping drafts and
-        # prereleases.
+        # prereleases, and releases without a file for this kind of
+        # installation (offered_to).
         releases = self.http.get_json(RELEASES_URL, timeout=5)
+        install_type = self.install_type()
         data = None
         best_ver = (0,)
         # A pre-release (a beta) is offered newer pre-releases too; a release
@@ -155,6 +212,8 @@ class UpdateService(Service):
             candidate_tag = (r.get("tag_name") or "").strip()
             if not candidate_tag:
                 continue
+            if not offered_to(install_type, r.get("assets") or []):
+                continue
             v = version_tuple(candidate_tag)
             if v > best_ver:
                 best_ver = v
@@ -165,8 +224,17 @@ class UpdateService(Service):
         if not tag or version_tuple(tag) <= version_tuple(self.version):
             return None
         ver = tag.lstrip("v")
-        install_type = self.install_type()
         assets = data.get("assets") or []
+        page = data.get("html_url") if isinstance(data.get("html_url"), str) else ""
+        if not page.startswith(brand.REPO_URL + "/"):
+            page = brand.REPO_URL + "/releases/tag/" + tag
+        notes = data.get("body") if isinstance(data.get("body"), str) else ""
+        if _install.is_windows_kind(install_type):
+            which = "setup" if install_type == _install.WINDOWS_INSTALLER else "portable"
+            url, sha_url = windows_asset(assets, which)
+            return UpdateInfo(version=ver, install_type=install_type, url=url,
+                              sha_url=sha_url if which == "setup" else "", kind=which,
+                              notes=notes[:MAX_NOTES], page=page)
         # Prefer the source-overlay tarball when the release ships one: it is
         # ~1500x smaller than the AppImage and works across both Debian and
         # Fedora builds. Only when native deps changed (no source tarball
@@ -203,11 +271,10 @@ class UpdateService(Service):
                     if name.endswith(".appimage"):
                         url = asset.get("browser_download_url") or ""
                         break
-        notes = data.get("body") if isinstance(data.get("body"), str) else ""
         return UpdateInfo(version=ver, install_type=install_type,
                           url=source_url or url, sha_url=source_sha_url,
                           kind="source" if source_url else "appimage",
-                          notes=notes[:MAX_NOTES])
+                          notes=notes[:MAX_NOTES], page=page)
 
     def check_async(self):
         """check() on a thread; the event is published on the scheduler."""
@@ -231,9 +298,11 @@ class UpdateService(Service):
                              wait=False):
         """Download the update found by check() (or `info`) and install it.
 
-        AppImage installs only. Source kind: SHA256 against the sidecar
-        (mandatory), extracted to the overlay directory; the AppImage binary
-        stays untouched. AppImage kind: full swap via atomic rename.
+        AppImage installs and the Windows setup. Source kind: SHA256 against
+        the sidecar (mandatory), extracted to the overlay directory; the
+        AppImage binary stays untouched. AppImage kind: full swap via atomic
+        rename. Setup kind: SHA256 against the sidecar (mandatory), then the
+        setup is started silently; it closes and restarts the application.
 
         Progress and results are published as events and also passed to the
         optional callbacks, on the scheduler (the interface's main thread
@@ -262,6 +331,22 @@ class UpdateService(Service):
         def fail(code, message=""):
             say("error", on_error, code=code, message=message)
 
+        if kind == "portable":
+            fail("no_asset")            # updated by hand, from the release page
+            return
+        if kind == "setup":
+            if not url:
+                fail("no_asset")
+            elif not sha_url:
+                fail("no_checksum")
+            elif wait:
+                self._run_setup(url, sha_url, say, fail, on_progress, on_installing, on_done)
+            else:
+                threading.Thread(
+                    target=self._run_setup, name="update-download", daemon=True,
+                    args=(url, sha_url, say, fail, on_progress, on_installing,
+                          on_done)).start()
+            return
         if not url or not appimg or not os.path.isfile(appimg):
             fail("no_asset")
             return
@@ -290,32 +375,13 @@ class UpdateService(Service):
                 os.makedirs(os.path.dirname(tmp_path), exist_ok=True)
                 # Fetch the checksum sidecar FIRST. If this fails we abort
                 # before even touching the tarball.
-                raw = self.http.get_text(sha_url).strip().split()
-                if raw:
-                    expected_sha = raw[0].lower()
-                if len(expected_sha) != 64 or not all(
-                        c in "0123456789abcdef" for c in expected_sha):
+                expected_sha = self._expected_sha(sha_url)
+                if not expected_sha:
                     fail("bad_checksum")
                     return
-            hasher = hashlib.sha256()
-            with self.http.open(url) as resp:
-                total = int(resp.headers.get("Content-Length") or 0)
-                done, last = 0, -1
-                with open(tmp_path, "wb") as out:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        hasher.update(chunk)
-                        done += len(chunk)
-                        if total > 0:
-                            pct = int(done * 100 / total)
-                            if pct != last:
-                                last = pct
-                                say("progress", on_progress, pct=pct)
+            got_sha = self._fetch(url, tmp_path, say, on_progress)
             if kind == "source":
-                if hasher.hexdigest().lower() != expected_sha:
+                if got_sha != expected_sha:
                     try:
                         os.remove(tmp_path)
                     except OSError:
@@ -339,6 +405,68 @@ class UpdateService(Service):
                     os.remove(tmp_path)
             except Exception:
                 pass
+            fail("failed", str(e)[:80])
+
+    def _expected_sha(self, sha_url):
+        """The SHA256 a .sha256 sidecar names ("<hex>  <file>"), lower case;
+        "" when it does not hold one."""
+        raw = self.http.get_text(sha_url).strip().split()
+        expected = raw[0].lower() if raw else ""
+        if len(expected) != 64 or not all(c in "0123456789abcdef" for c in expected):
+            return ""
+        return expected
+
+    def _fetch(self, url, path, say, on_progress):
+        """Download `url` to `path` with update.progress events; returns the
+        SHA256 of what was written, lower case."""
+        hasher = hashlib.sha256()
+        with self.http.open(url) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done, last = 0, -1
+            with open(path, "wb") as out:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    hasher.update(chunk)
+                    done += len(chunk)
+                    if total > 0:
+                        pct = int(done * 100 / total)
+                        if pct != last:
+                            last = pct
+                            say("progress", on_progress, pct=pct)
+        return hasher.hexdigest().lower()
+
+    def _run_setup(self, url, sha_url, say, fail, on_progress, on_installing, on_done):
+        """Windows installer kind: the setup into a folder of its own in the
+        user's temp folder, checked against its sidecar, then started
+        silently. A setup that does not match is deleted and never started."""
+        folder = _install.setup_download_dir(self.home)
+        path = os.path.join(folder, brand.NAME + "-update-setup.exe")
+
+        def drop():
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except OSError:
+                pass
+        try:
+            os.makedirs(folder, exist_ok=True)
+            expected_sha = self._expected_sha(sha_url)
+            if not expected_sha:
+                fail("bad_checksum")
+                return
+            drop()                      # a setup of an earlier update
+            if self._fetch(url, path, say, on_progress) != expected_sha:
+                drop()
+                fail("bad_checksum")
+                return
+            say("installing", on_installing)
+            _install.start_setup(path, run=self.runner)
+            say("done", on_done, kind="setup")
+        except Exception as e:
+            drop()
             fail("failed", str(e)[:80])
 
     def _install_source(self, tarball_path):
@@ -402,6 +530,8 @@ class UpdateService(Service):
         Returns only if the process was not replaced; the caller (which also
         owns the tray helper) then closes the old window.
         """
+        if _install.is_windows_kind(self.install_type()):
+            return                      # the setup starts the application again
         from shared.macros import clean_child_env
         kwargs = {}
         if execve:
@@ -478,6 +608,6 @@ class UpdateService(Service):
 
     def can_install(self):
         """True when this installation can replace itself (an AppImage that
-        exists); the others are updated by their package manager or git."""
-        appimg = os.environ.get("APPIMAGE", "")
-        return bool(appimg) and os.path.isfile(appimg)
+        exists, or the Windows installer kind); the others are updated by
+        their package manager, git or by hand (the portable zip)."""
+        return _install.can_replace_itself()

@@ -9,7 +9,9 @@ and destroy():
                     has built its QApplication (gui_started); otherwise
                     tray_helper.py (the frozen basecamp-tray) the way
                     gui._setup_tray starts it: its Open entry sends SIGUSR1,
-                    its Quit entry SIGUSR2
+                    its Quit entry SIGUSR2 (on Windows they set named events
+                    that core.platform.trayctl.RequestListener waits on),
+                    and it is stopped through core.platform.procstop
     close           the window's close button and the window manager's close
                     hide the window while the tray runs and quit without it
     ui.*            ui.show brings the window up, ui.quit leaves, ui.page asks
@@ -42,6 +44,7 @@ import subprocess
 import sys
 import threading
 
+from core import brand
 from ui_web.tray_profiles import PRESENT_KEY, PROFILE_DEVICES, profile_menus, scene_menu
 
 log = logging.getLogger("basecamp.ui_web.shell")
@@ -89,8 +92,7 @@ def tray_command(lang_file, *, pid=None, environ=None, frozen=None, helper=None,
     environ = dict(os.environ if environ is None else environ)
     frozen = runtime.FROZEN if frozen is None else frozen
     if helper is None:
-        helper = (os.path.join(runtime.BIN, "basecamp-tray") if frozen
-                  else os.path.join(runtime.HERE, "tray_helper.py"))
+        helper = runtime.tray_helper(frozen)
     pid = os.getpid() if pid is None else pid
     env = dict(environ)
     if frozen:
@@ -234,7 +236,7 @@ class Shell:
                  monitor=True, update_check=True, popen=subprocess.Popen,
                  signals=True, debounce=GEOMETRY_DEBOUNCE_S, settle=SETTLE_S,
                  size=(1280, 720), tray_cmd=None, toolkit=None, qt_tray=None,
-                 title="BaseCamp Linux"):
+                 title=brand.NAME):
         self.app = app
         self.window = window
         self.bridge = bridge
@@ -272,6 +274,11 @@ class Shell:
         if signals and hasattr(signal, "SIGUSR1"):
             self._signals = SignalListener({signal.SIGUSR1: self.show,
                                             signal.SIGUSR2: self.quit})
+        elif signals:
+            # No SIGUSR1/SIGUSR2 (Windows): the helper's Open and Quit are
+            # named events of this process (None where there are none).
+            from core.platform import trayctl
+            self._signals = trayctl.request_listener(self.show, self.quit)
 
     # ── Geometry ───────────────────────────────────────────────────────────
     def window_kwargs(self):
@@ -388,7 +395,8 @@ class Shell:
             cmd, env = self._tray_cmd(lang_file)
             if not cmd or not cmd[0]:
                 raise FileNotFoundError("no python interpreter found")
-            self.tray_proc = self._popen(cmd, env=env)
+            from core.platform.launcher import popen_flags
+            self.tray_proc = self._popen(cmd, env=env, **popen_flags())
         except Exception as e:
             print("[Tray] not started (%s: %s); the app runs without a tray icon"
                   % (type(e).__name__, e), flush=True)
@@ -555,7 +563,11 @@ class Shell:
             return
         try:
             if p.poll() is None:
-                p.terminate()
+                # SIGTERM on Linux (Popen.terminate, as before); on Windows the
+                # helper's stop event, so it takes its icon away before it
+                # ends (TerminateProcess would leave the icon standing).
+                from core.platform import procstop
+                procstop.request_stop(p, timeout=2.0)
                 try:
                     p.wait(timeout=2)
                 except Exception:

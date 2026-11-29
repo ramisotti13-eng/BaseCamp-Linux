@@ -19,6 +19,7 @@ import socket
 import struct
 import threading
 
+from core import brand
 from core.openrgb import protocol as P
 
 DEFAULT_HOST = "127.0.0.1"
@@ -27,7 +28,7 @@ TIMEOUT = 2.0
 #: How long a server may take to answer the version request before it is
 #: taken for one that does not know it (protocol version 0).
 NEGOTIATE_TIMEOUT = 1.0
-CLIENT_NAME = "BaseCamp Linux"
+CLIENT_NAME = brand.NAME
 #: Packets of other kinds skipped while waiting for an answer.
 MAX_SKIPPED = 32
 

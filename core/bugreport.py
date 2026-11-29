@@ -54,6 +54,7 @@ import sys
 import time
 import zipfile
 
+from core import brand
 from core.commands import CommandError
 from core.service import Service
 
@@ -317,7 +318,7 @@ class BugReportService(Service):
         sc = self.scrub.text
         env = os.environ
         upd = self._service("update")
-        lines = ["BaseCamp Linux bug report", "made " + time.strftime("%Y-%m-%d %H:%M:%S"), ""]
+        lines = ["%s bug report" % brand.NAME, "made " + time.strftime("%Y-%m-%d %H:%M:%S"), ""]
 
         def row(k, v):
             lines.append("%-14s %s" % (k + ":", sc(str(v)) if v not in (None, "") else "unknown"))

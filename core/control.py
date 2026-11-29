@@ -33,11 +33,12 @@ import logging
 import os
 import subprocess
 
+from core import brand
 from core.service import Service
 
 log = logging.getLogger("basecamp.core.control")
 
-APP_NAME = "BaseCamp Linux"
+APP_NAME = brand.NAME
 
 #: Seconds a controller command may take (3.x: 30 for everything).
 COMMAND_TIMEOUT = 30
@@ -62,10 +63,10 @@ def default_command(device_id, *args):
 def run_controller(cmdline, timeout=COMMAND_TIMEOUT):
     """Run a controller command line and say how it went, as the socket
     replies: {ok, code, stdout, stderr}, or {ok: false, error}."""
-    from core.platform.launcher import clean_child_env
+    from core.platform.launcher import clean_child_env, popen_flags
     try:
         r = subprocess.run(cmdline, capture_output=True, timeout=timeout,
-                           env=clean_child_env())
+                           env=clean_child_env(), **popen_flags())
         return {"ok": r.returncode == 0, "code": r.returncode,
                 "stdout": r.stdout.decode("utf-8", "replace").strip(),
                 "stderr": r.stderr.decode("utf-8", "replace").strip()}
@@ -115,7 +116,7 @@ class ControlService(Service):
 
     def start_server(self):
         """Open the socket. False when it cannot be (another instance holds
-        it, no AF_UNIX here); the application runs on without it."""
+        it); the application runs on without it."""
         if self.server is not None:
             return True
         try:

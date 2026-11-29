@@ -13,14 +13,16 @@ elsewhere, gets its environment through it. Under sudo (USB access without
 the udev rule) the program is started as the invoking user, with that
 user's home, display and runtime directory.
 
-This is the Linux implementation. A Windows port replaces run_shell and
-open_target (os.startfile, cmd /c) and has no bundle paths to strip; the
-names stay the same, so callers do not change.
+open_target starts the Windows handler with os.startfile there. run_shell and
+the environment helpers are the Linux implementation; Windows has no bundle
+paths to strip, and the names stay the same, so callers do not change.
 """
 import os
 import re
 import subprocess
 import sys
+
+from core.platform import IS_WINDOWS
 
 # Env vars that PyInstaller / AppImage inject so the bundled interpreter finds
 # its own libraries. If they leak into an external program we launch (a browser,
@@ -182,6 +184,18 @@ def clean_child_env(env=None):
     return env
 
 
+CREATE_NO_WINDOW = 0x08000000
+
+
+def popen_flags():
+    """Extra keyword arguments for subprocess.run/Popen of a helper process: on
+    Windows no console window pops up for it (the app itself has none);
+    elsewhere nothing."""
+    if IS_WINDOWS:
+        return {"creationflags": CREATE_NO_WINDOW}
+    return {}
+
+
 def user_scope_prefix(env=None):
     """Return a systemd-run prefix that puts a launched program in its own scope.
 
@@ -211,6 +225,8 @@ def user_env():
     socket) and the caller wraps its command with sudo_prefix().
     """
     env = clean_child_env()
+    if IS_WINDOWS:                  # no sudo, no pwd: a SUDO_USER means nothing here
+        return env, None
     sudo_user = env.get("SUDO_USER")
     if sudo_user:
         import pwd
@@ -229,25 +245,77 @@ def sudo_prefix(sudo_user):
     return ["sudo", "-u", sudo_user, "-E"] if sudo_user else []
 
 
-def open_target(target):
-    """Open a URL or a folder with the desktop's default handler (xdg-open).
+def open_target(target, startfile=None, run=None):
+    """Open a URL or a folder with the desktop's default handler: os.startfile
+    on Windows, xdg-open elsewhere, with the bundle's environment taken back
+    (webbrowser would hand the AppImage's LD_LIBRARY_PATH to kde-open, #49).
 
     Fire and forget: a handler that cannot be started is not an error the
-    caller can do anything about.
+    caller can do anything about. `startfile` and `run` (subprocess.Popen)
+    are for tests.
     """
+    if IS_WINDOWS:
+        opener = startfile or getattr(os, "startfile", None)
+        try:
+            opener(target)
+        except Exception:
+            pass
+        return
     env, sudo_user = user_env()
     cmd = sudo_prefix(sudo_user) + ["xdg-open", target]
     try:
-        subprocess.Popen(cmd, env=env)
+        (run or subprocess.Popen)(cmd, env=env)
     except Exception:
         pass
 
 
-def run_shell(command):
-    """Run a shell command line (bash -c) in a scope of its own (#49)."""
+#: The Everest Max's "taskmgr" and "explorer" OS actions, as the shell commands
+#: stored for them on Linux (core/devices/everest_max/keybindings.py). On
+#: Windows run_shell recognises them and opens Task Manager / the home folder.
+TASK_MANAGER = ("for p in plasma-systemmonitor gnome-system-monitor ksysguard "
+                "xfce4-taskmanager mate-system-monitor lxtask; do "
+                "command -v \"$p\" >/dev/null && exec \"$p\"; done")
+EXPLORER_COMMAND = "xdg-open ~"
+
+
+def run_shell(command, run=None, opener=None):
+    """Run a shell command line (bash -c) in a scope of its own (#49).
+
+    On Windows the Linux commands of the Everest Max's OS actions are mapped:
+    LOCK_COMMAND locks with LockWorkStation (session_win.lock_session),
+    TASK_MANAGER starts taskmgr.exe and EXPLORER_COMMAND opens the home
+    folder in Explorer. Any other command line runs through cmd.exe /c (bash
+    may not exist there) with no console window. `run` (subprocess.Popen) and
+    `opener` (open_target) are for tests."""
+    if IS_WINDOWS and isinstance(command, str):
+        from core.platform.session import LOCK_COMMAND
+        text = command.strip()
+        if text == LOCK_COMMAND:
+            from core.platform import session_win
+            try:
+                session_win.lock_session()
+            except Exception:
+                pass
+            return
+        if text == TASK_MANAGER:
+            try:
+                (run or subprocess.Popen)(["taskmgr.exe"], env=clean_child_env(),
+                                          **popen_flags())
+            except Exception:
+                pass
+            return
+        if text == EXPLORER_COMMAND:
+            (opener or open_target)(os.path.expanduser("~"))
+            return
+        try:
+            (run or subprocess.Popen)("cmd.exe /d /c " + command,
+                                      env=clean_child_env(), **popen_flags())
+        except Exception:
+            pass
+        return
     env, sudo_user = user_env()
     cmd = sudo_prefix(sudo_user) + user_scope_prefix(env) + ["bash", "-c", command]
     try:
-        subprocess.Popen(cmd, env=env)
+        (run or subprocess.Popen)(cmd, env=env)
     except Exception:
         pass

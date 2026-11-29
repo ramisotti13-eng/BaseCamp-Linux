@@ -43,6 +43,7 @@ replaces it in the tests, which have no display.
 import logging
 import threading
 
+from core import brand
 from ui_web.qt_gui import load_qt, make_hop, on_gui_thread
 from ui_web.tray_profiles import PROFILE_DEVICES
 
@@ -89,7 +90,7 @@ class QtTray:
     """
 
     def __init__(self, *, labels, on_open, on_quit, list_pages=None, switch_page=None,
-                 list_profiles=None, switch_profile=None, list_scenes=None, apply_scene=None, icon_paths=(), tooltip="BaseCamp Linux", on_no_tray=None, qt=None, spawn=_spawn, say=None, poll_s=POLL_S,
+                 list_profiles=None, switch_profile=None, list_scenes=None, apply_scene=None, icon_paths=(), tooltip=brand.NAME, on_no_tray=None, qt=None, spawn=_spawn, say=None, poll_s=POLL_S,
                  watcher_wait_s=WATCHER_WAIT_S):
         self._labels = {"open": "Open", "quit": "Quit", "pages": "DisplayPad page"}
         self._labels.update(labels or {})

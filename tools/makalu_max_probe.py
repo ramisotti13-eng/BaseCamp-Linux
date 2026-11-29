@@ -7,7 +7,7 @@ Mountain Makalu Max probe for BaseCamp-Linux (issue #115).
 
 Nothing to install: it talks to /dev/hidraw itself and needs no Python
 packages. If it says it has no permission, run it once with sudo. Close
-BaseCamp Linux first, so the two do not talk to the mouse at once.
+Alpenglow (formerly BaseCamp Linux) first, so the two do not talk to the mouse at once.
 
 It reads and does not write. Every request it sends is checked against a
 short list of read requests before it leaves, and anything else is refused
@@ -50,12 +50,16 @@ memory it considers blank and commits it; this probe does not do that.
 """
 import argparse
 import datetime
-import fcntl
 import json
 import os
 import platform
 import sys
 import time
+
+try:
+    import fcntl
+except ImportError:             # no hidraw on this system (Windows): run() says so
+    fcntl = None
 
 VID = 0x3282
 PID = 0x0002              # Makalu Max
@@ -103,7 +107,7 @@ def new_report():
 
 class ProbeError(Exception):
     """Why run() could not read the mouse. `code`: not_found, permission,
-    timeout."""
+    timeout, unsupported (no /dev/hidraw on this system)."""
 
     def __init__(self, code, message):
         super().__init__(message)
@@ -476,6 +480,8 @@ def run(vid=VID, pid=PID, dry_run=False, say=None, progress=None, root=None,
     (not_found) and no access (permission). The hidraw node is closed in
     every case.
     """
+    if fcntl is None:
+        raise ProbeError("unsupported", "the read-out talks to /dev/hidraw, which this system does not have")
     out = say or (lambda _text: None)
     step = progress or (lambda _stage, _pct: None)
     report = new_report()
@@ -594,7 +600,7 @@ def main():
                         help="only look at the descriptors, send nothing")
     args = parser.parse_args()
 
-    print("Mountain Makalu Max probe for BaseCamp-Linux.")
+    print("Mountain Makalu Max probe for Alpenglow (formerly BaseCamp Linux).")
     section("Mouse")
     try:
         report = run(args.vid, args.pid, args.dry_run, say=print)

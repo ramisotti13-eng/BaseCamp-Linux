@@ -40,6 +40,11 @@ The recorder runs with the bundle's library paths stripped (launcher's
 clean_child_env, the house rule for anything started). When it ends by
 itself (no sound server) it is started again after `retry_s`, longer each
 time.
+
+On Windows LevelReader and list_sources come from audio_level_win.py: WASAPI
+loopback capture of the default output, converted to the same blocks
+(16000 Hz, mono, s16le, BLOCK_S each), and only the default output as source.
+PipeLevelReader and pulse_sources are the Linux ones on every system (tests).
 """
 import cmath
 import json
@@ -52,6 +57,8 @@ import sys
 import threading
 import time
 from array import array
+
+from core.platform import IS_WINDOWS
 
 log = logging.getLogger("basecamp.core.audio_level")
 
@@ -448,9 +455,10 @@ def _parse_sources_text(text):
     return [c for c in out if c["name"]]
 
 
-def list_sources(run=subprocess.run, which=shutil.which, environ=None):
+def pulse_sources(run=subprocess.run, which=shutil.which, environ=None):
     """The sounds that can be followed: {"ok", "sources": [{"name",
-    "description", "kind": "monitor" | "input", "default"}]}."""
+    "description", "kind": "monitor" | "input", "default"}]} (list_sources
+    on Linux)."""
     pactl = which("pactl")
     if not pactl:
         return {"ok": False, "sources": []}
@@ -482,12 +490,13 @@ def list_sources(run=subprocess.run, which=shutil.which, environ=None):
     return {"ok": True, "sources": sources}
 
 
-class LevelReader:
+class PipeLevelReader:
     """Runs the recorder and feeds `meter`; `on_change(silent)` when the
-    meter flips. `popen` and `which` are seams for the tests."""
+    meter flips. `popen` and `which` are seams for the tests. LevelReader
+    on Linux."""
 
     def __init__(self, meter, on_change, popen=subprocess.Popen, which=shutil.which,
-                 environ=None, retry_s=RETRY_S, source="", sources=list_sources,
+                 environ=None, retry_s=RETRY_S, source="", sources=pulse_sources,
                  on_source=None, source_check_s=SOURCE_CHECK_S):
         self.meter = meter
         self._on_change = on_change
@@ -688,3 +697,12 @@ def _end(p):
             p.kill()
         except Exception:
             pass
+
+
+# The reader and the source list of this system.
+if IS_WINDOWS:
+    from core.platform.audio_level_win import LoopbackReader as LevelReader  # noqa: E402,F401
+    from core.platform.audio_level_win import list_sources  # noqa: E402,F401
+else:
+    LevelReader = PipeLevelReader
+    list_sources = pulse_sources

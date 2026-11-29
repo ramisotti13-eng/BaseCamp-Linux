@@ -13,6 +13,10 @@ import os
 import subprocess
 import sys
 
+from core.platform.launcher import popen_flags
+from core.runtime import helper_program
+from core.platform.procstop import stop_matching
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 
@@ -20,8 +24,8 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
 def default_argv(*args):
     """The controller's command line, as gui._cmd() builds it."""
     if getattr(sys, "frozen", False):
-        return [os.path.join(os.path.dirname(sys.executable),
-                             "basecamp-controller")] + list(args)
+        return [helper_program("basecamp-controller",
+                               os.path.dirname(sys.executable))] + list(args)
     return [sys.executable, os.path.join(_ROOT, "emax_controller.py")] + list(args)
 
 
@@ -65,7 +69,7 @@ class ControllerBackend:
         """Run a command to the end. Never raises; a failure is a Result."""
         try:
             r = subprocess.run(self.argv(*args), capture_output=True,
-                               timeout=timeout, env=env)
+                               timeout=timeout, env=env, **popen_flags())
         except subprocess.TimeoutExpired:
             return Result(None, error="timed out after %ss" % timeout)
         except Exception as e:
@@ -83,7 +87,8 @@ class ControllerBackend:
         """
         try:
             proc = subprocess.Popen(self.argv(*args), stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True)
+                                    stderr=subprocess.STDOUT, text=True,
+                                    **popen_flags())
         except Exception as e:
             return Result(None, error=str(e))
         last = ""
@@ -117,7 +122,8 @@ class ControllerBackend:
         log = open(log_path, "w")
         try:
             return subprocess.Popen(self.argv("cpu", style), stdin=subprocess.PIPE,
-                                    stdout=subprocess.DEVNULL, stderr=log, env=env)
+                                    stdout=subprocess.DEVNULL, stderr=log, env=env,
+                                    **popen_flags())
         finally:
             log.close()
 
@@ -127,22 +133,20 @@ class ControllerBackend:
         log = open(log_path, "w")
         try:
             return subprocess.Popen(self.argv("stream"), stdin=subprocess.PIPE,
-                                    stdout=subprocess.DEVNULL, stderr=log)
+                                    stdout=subprocess.DEVNULL, stderr=log,
+                                    **popen_flags())
         finally:
             log.close()
 
     def kill_strays(self):
         """End Monitor Mode and stream processes this application no longer
         knows about (left by a crash or a second instance): they hold the
-        keyboard."""
-        patterns = ((r"basecamp-controller.*cpu", r"basecamp-controller stream")
+        keyboard. pkill -f on Linux; psutil and the stop event on Windows."""
+        # (\.exe)?: the Windows program; both regex dialects (pkill's ERE, re).
+        patterns = ((r"basecamp-controller.*cpu", r"basecamp-controller(\.exe)? stream")
                     if getattr(sys, "frozen", False)
                     else (r"emax_controller\.py.*cpu", r"emax_controller\.py stream"))
-        for pattern in patterns:
-            try:
-                subprocess.run(["pkill", "-f", pattern], capture_output=True)
-            except Exception:
-                pass        # no pkill (Windows): nothing to clean up that way
+        stop_matching(patterns)
 
 
 def wait_for_exit(proc, timeout=8):

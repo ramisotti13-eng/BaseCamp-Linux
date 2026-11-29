@@ -30,6 +30,24 @@ def resolve_real_user():
     return os.path.expanduser("~"), None, None
 
 
+def real_home():
+    """Home directory of the user the application works for."""
+    return resolve_real_user()[0]
+
+
+def user_ids(name):
+    """(uid, home) of the account `name`, for starting a program as that user.
+
+    Linux: from the password database; an unknown name raises KeyError, as
+    pwd does. Windows has no uid and no sudo: (None, None).
+    """
+    if IS_WINDOWS:
+        return None, None
+    import pwd
+    pw = pwd.getpwnam(name)
+    return pw.pw_uid, pw.pw_dir
+
+
 def euid():
     """Effective uid, or None where the OS has none (Windows)."""
     fn = getattr(os, "geteuid", None)

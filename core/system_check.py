@@ -49,6 +49,40 @@ that are missing, needed by something the user set up and not dismissed,
 and "udev" when the rule is missing or outdated while a Mountain device is
 plugged in or its access was denied.
 
+What is checked depends on the system (core/platform/syscheck_items.py); the
+above is Linux. On Windows there are no programs to install, no udev rule and
+no ydotoold. The report there is
+
+    {distro: {id: "windows", name, family: None, immutable: False},
+     session: None, pkexec: False, can_install: False, tools: [], services,
+     uses, later: [features], later_used: [features], missing: {feature: ["later"]},
+     hid: {ok, notice, dismissed}, webview2: {version},
+     winpkgs: {missing: [{id: "audio"|"media", packages}]} (only when some are),
+     mountain: {running: [names], notice, dismissed,
+                service: {installed, status, start_type}, can_stop, can_restore},
+     job: None, prompt}
+
+`later` are the functions that need the platform work still to come (W2):
+they are off, and a key of one says once per run `system.tool_missing {tool:
+"later", name, feature, later: true}`. `prompt` can hold "hid" (no device
+library, no device works) and "mountain" (Mountain Base Camp's service runs
+and talks to the same devices); both dismiss like the udev rule (later: 7
+days, never). install, install_udev_rule and setup_daemon are refused there
+(code "unsupported").
+
+Mountain's Base Camp can be stopped from Settings > System there (W3, unit M):
+
+    system.mountain_stop       -> {job}   stop its service and processes, service to Manual
+    system.mountain_restore    -> {job}   its service back to Automatic, started
+
+Each is a job (kind "mountain_stop" / "mountain_restore", tools ["mountain"])
+whose one step is core/platform/mountain_win.run(): an elevated helper (the
+UAC prompt) with a fixed script. A "No" in the UAC prompt ends the job as
+"cancelled" (code "cancelled"); afterwards the report is read again
+(system.changed). `can_stop`: something of Mountain's runs; `can_restore`:
+its service is installed and does not start automatically. Refused where the
+system has no "mountain" check (Linux: "unsupported") and in the demo ("demo").
+
 Installing never runs a shell with user text: the argv is pkexec, the
 package manager and package names from TOOLS. The udev rule and the uinput
 rule are one `pkexec /bin/sh -c` each with a fixed script; the only
@@ -73,7 +107,9 @@ import threading
 import time
 import uuid
 
+from core import brand
 from core.commands import CommandError
+from core.platform import syscheck_items
 # parse_os_release() and family_of() live in core/platform/osrelease.py (the
 # update's AppImage variant reads os-release the same way); the names stay here.
 from core.platform.osrelease import FAMILY_IDS as _FAMILY_IDS     # noqa: F401
@@ -115,6 +151,12 @@ TOOLS = {
 }
 TOOL_ORDER = ("input", "audio", "playerctl", "gdbus", "opener", "openrgb", "recorder")
 UDEV_ID = "udev"
+#: Start window notices of other systems (core/platform/syscheck_items.py), in this order.
+HID_ID = "hid"
+MOUNTAIN_ID = "mountain"
+NOTICE_IDS = (HID_ID, MOUNTAIN_ID)
+#: The "tool" of a function that is not available yet on this system.
+LATER_ID = "later"
 
 #: Feature -> the tools it needs. A tuple inside is "one of these".
 FEATURES = {
@@ -319,7 +361,7 @@ def _read_json(path):
             return None
         with open(path, encoding="utf-8") as f:
             return json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -513,7 +555,9 @@ class SystemCheck:
 
     def __init__(self, config_dir, environ=None, which=None, os_release="/etc/os-release",
                  ostree_flag="/run/ostree-booted", rules_dirs=RULES_DIRS, usb_root=USB_ROOT,
-                 bundled_rules=None, tmp_dir="/tmp", openrgb_probe=None):
+                 bundled_rules=None, tmp_dir="/tmp", openrgb_probe=None,
+                 mountain_probe=None, hid_probe=None, webview2_probe=None,
+                 packages_probe=None, mountain_service_probe=None):
         self.config_dir = config_dir
         self.environ = os.environ if environ is None else environ
         self._which = which
@@ -524,6 +568,54 @@ class SystemCheck:
         self.bundled_rules = bundled_rules if bundled_rules is not None else _bundled_rules()
         self.tmp_dir = tmp_dir
         self._openrgb_probe = openrgb_probe
+        self._mountain_probe = mountain_probe
+        self._hid_probe = hid_probe
+        self._webview2_probe = webview2_probe
+        self._packages_probe = packages_probe
+        self._mountain_service_probe = mountain_service_probe
+
+    # Windows (core/platform/winsys.py); asked only where the system's checks list them.
+    def mountain(self):
+        """The names of Mountain Base Camp's services and processes that run."""
+        from core.platform import winsys
+        try:
+            return list((self._mountain_probe or winsys.mountain_services)())
+        except Exception:
+            log.exception("looking for Mountain's service failed")
+            return []
+
+    def mountain_service(self):
+        """{"installed", "status", "start_type"} of Mountain's service."""
+        from core.platform import mountain_win
+        try:
+            return dict((self._mountain_service_probe or mountain_win.service_state)())
+        except Exception:
+            log.exception("reading Mountain's service failed")
+            return {"installed": False, "status": None, "start_type": None}
+
+    def hid_ok(self):
+        """True when the device library (a `hid` module) is usable."""
+        from core.platform import winsys
+        try:
+            return bool((self._hid_probe or winsys.hid_module_ok)())
+        except Exception:
+            return False
+
+    def webview2(self):
+        """The WebView2 runtime's version, or None."""
+        from core.platform import winsys
+        try:
+            return (self._webview2_probe or winsys.webview2_version)()
+        except Exception:
+            return None
+
+    def win_packages(self):
+        """The Windows function groups whose Python packages are missing."""
+        from core.platform import winsys
+        try:
+            return list((self._packages_probe or winsys.missing_packages)())
+        except Exception:
+            return []
 
     def openrgb_server(self):
         """{"host", "port", "reachable"}: is OpenRGB's SDK server there (a
@@ -675,7 +767,7 @@ class SystemCheckService(Service):
     name = "system"
 
     def __init__(self, app, config_dir, checker=None, runner=None, spawn=None, demo=False,
-                 clock=time.time, registry_state=None):
+                 clock=time.time, registry_state=None, system=None, mountain=None):
         super().__init__(app)
         self.config_dir = config_dir
         self.checker = checker or SystemCheck(config_dir)
@@ -684,6 +776,14 @@ class SystemCheckService(Service):
         self.demo = demo
         self.store = DismissStore(os.path.join(config_dir, STATE_FILE), clock=clock)
         self._registry_state = registry_state
+        # Stopping and giving back Mountain's Base Camp: (action) -> result
+        # (core/platform/mountain_win.run); tests pass a fake.
+        self._mountain = mountain
+        # What is checked here and what is not there yet (core/platform/syscheck_items.py);
+        # `system` ("linux", "windows") picks another system's list (tests).
+        self.system = system or syscheck_items.system()
+        self.items = tuple(syscheck_items.checks(self.system))
+        self.later = tuple(syscheck_items.later_features(self.system))
         self._prompted = False
         self._noted = set()
         self._job = None
@@ -707,6 +807,8 @@ class SystemCheckService(Service):
             "setup_daemon": self.setup_daemon,
             "dismiss": self.dismiss,
             "reset_dismissed": self.reset_dismissed,
+            "mountain_stop": self.mountain_stop,
+            "mountain_restore": self.mountain_restore,
         }
 
     # ── the report ────────────────────────────────────────────────────────
@@ -726,6 +828,8 @@ class SystemCheckService(Service):
         return self.checker.plugged()
 
     def _report(self):
+        if "tools" not in self.items:
+            return self._system_report()
         c = self.checker
         distro = c.distro()
         session = c.session()
@@ -782,6 +886,38 @@ class SystemCheckService(Service):
                 "missing": {f: m for f, m in missing_features.items() if m},
                 "job": dict(self._job) if self._job else None}
 
+    def _system_report(self):
+        """The report of a system without the programs, udev and daemon checks
+        (Windows): its own checks and the functions that come later."""
+        c = self.checker
+        uses = c.uses()
+        later = [f for f in FEATURE_ORDER if f in self.later]
+        report = {"distro": {"id": self.system, "name": syscheck_items.system_name(self.system),
+                             "family": None, "immutable": False},
+                  "session": None, "pkexec": False, "can_install": False,
+                  "tools": [], "services": self._services(), "uses": sorted(uses),
+                  "later": later, "later_used": [f for f in later if f in uses],
+                  "missing": {f: [LATER_ID] for f in later}}
+        if HID_ID in self.items:
+            ok = c.hid_ok()
+            report[HID_ID] = {"ok": ok, "notice": not ok, "dismissed": self.store.mode(HID_ID)}
+        if "webview2" in self.items:
+            report["webview2"] = {"version": c.webview2()}
+        if "winpkgs" in self.items:
+            lost = c.win_packages()
+            if lost:                 # shown only when something is missing; no start window
+                report["winpkgs"] = {"missing": lost}
+        if MOUNTAIN_ID in self.items:
+            running = c.mountain()
+            service = c.mountain_service()
+            report[MOUNTAIN_ID] = {"running": running, "notice": bool(running),
+                                   "dismissed": self.store.mode(MOUNTAIN_ID),
+                                   "service": service, "can_stop": bool(running),
+                                   "can_restore": bool(service.get("installed"))
+                                   and service.get("start_type") != "automatic"}
+        report["job"] = dict(self._job) if self._job else None
+        return report
+
     def _services(self):
         """Programs reached over the network (see the module docstring)."""
         out = []
@@ -814,8 +950,13 @@ class SystemCheckService(Service):
                 continue
             if not row["present"] and row["needed_by"] and not self.store.blocked(row["id"], row["needed_by"]):
                 out.append(row["id"])
-        if report["udev"]["needed"] and not self.store.blocked(UDEV_ID, ["devices"]):
+        udev = report.get("udev")
+        if udev and udev["needed"] and not self.store.blocked(UDEV_ID, ["devices"]):
             out.append(UDEV_ID)
+        for nid in NOTICE_IDS:
+            row = report.get(nid)
+            if nid in self.items and row and row.get("notice") and not self.store.blocked(nid, ["devices"]):
+                out.append(nid)
         return out
 
     def feature_on(self):
@@ -850,8 +991,11 @@ class SystemCheckService(Service):
         if not isinstance(tools, (list, tuple)) or not tools:
             raise CommandError("tools must be a list of tool ids", code="bad_tools")
         out = []
+        tools_here = "tools" in self.items
+        udev_here = allow_udev and "udev" in self.items
         for tid in tools:
-            ok = isinstance(tid, str) and (tid in TOOLS or (allow_udev and tid == UDEV_ID))
+            ok = isinstance(tid, str) and ((tools_here and tid in TOOLS) or (udev_here and tid == UDEV_ID)
+                                           or (tid in NOTICE_IDS and tid in self.items))
             if not ok:
                 raise CommandError("unknown tool: %r" % (tid,), code="unknown_tool")
             if tid not in out:
@@ -865,6 +1009,8 @@ class SystemCheckService(Service):
         report = self._report()
         feats = {r["id"]: r["needed_by"] for r in report["tools"]}
         feats[UDEV_ID] = ["devices"]
+        for nid in NOTICE_IDS:
+            feats[nid] = ["devices"]
         self.store.dismiss(ids, mode, feats)
         return {"dismissed": ids, "mode": mode}
 
@@ -881,11 +1027,21 @@ class SystemCheckService(Service):
         try:
             feature = feature_of(type_id, value if isinstance(value, str) else "")
             if type_id == "macro" and value:
-                if self.checker.tool_path("input") or not macro_needs_input(self.config_dir, value):
+                if "macro" in self.later:
+                    if not macro_needs_input(self.config_dir, value):
+                        return
+                elif "tools" not in self.items:
+                    return          # no outside programs on this system (Windows sends keys itself)
+                elif self.checker.tool_path("input") or not macro_needs_input(self.config_dir, value):
                     return
                 feature = "macro"
             if not feature or feature == "openrgb":
                 return              # the key flashes with its own message; a server is not a program
+            if feature in self.later:
+                self._note_later(feature)
+                return
+            if "tools" not in self.items:
+                return              # no outside programs on this system (Windows opens with os.startfile)
             groups = [_need_tools(n) for n in FEATURES[feature]]
             session = None
             for group in groups:
@@ -900,10 +1056,24 @@ class SystemCheckService(Service):
         except Exception:
             log.exception("system check of a key press failed")
 
+    def _note_later(self, feature):
+        """A key of a function that is not there yet on this system: once per run."""
+        key = LATER_ID + ":" + feature
+        if key in self._noted:
+            return
+        self._noted.add(key)
+        self.publish("tool_missing", tool=LATER_ID, name=feature, feature=feature, later=True)
+
     # ── installing ────────────────────────────────────────────────────────
+    def _only_with(self, item):
+        """Refuses a command of a check this system does not have."""
+        if item not in self.items:
+            raise CommandError("nothing is installed from here on this system", code="unsupported")
+
     def _start_job(self, kind, tools, steps, cleanup=None):
         """steps: [(argv, timeout)] run one after the other; a user step is
-        a callable instead of argv."""
+        a callable instead of argv. A callable that returns (state, code,
+        message) with a state other than "done" ends the job with it."""
         with self._lock:
             if self._job and self._job.get("state") == "running":
                 raise CommandError("an installation is running", code="busy")
@@ -919,7 +1089,10 @@ class SystemCheckService(Service):
         try:
             for step in steps:
                 if callable(step):
-                    step()
+                    res = step()
+                    if res and res[0] != "done":
+                        state, code, message = res
+                        break
                     continue
                 argv, timeout = step
                 try:
@@ -984,6 +1157,7 @@ class SystemCheckService(Service):
         return [(argv, INSTALL_TIMEOUT_S)], missing
 
     def install(self, tools):
+        self._only_with("tools")
         ids = self._ids(tools)
         tool_ids = [t for t in ids if t in TOOLS]
         steps, missing = self._install_steps(tool_ids) if tool_ids else ([], [])
@@ -1024,6 +1198,7 @@ class SystemCheckService(Service):
         return [(argv, PKEXEC_TIMEOUT_S)], (lambda: shutil.rmtree(tmpdir, ignore_errors=True))
 
     def install_udev_rule(self):
+        self._only_with("udev")
         steps, cleanup = self._udev_steps()
         return self._start_job("udev", [UDEV_ID], steps, cleanup)
 
@@ -1034,6 +1209,7 @@ class SystemCheckService(Service):
     def setup_daemon(self):
         """ydotoold as a user service, with /dev/uinput for the logged-in
         user (one password prompt). Only on a request of its own."""
+        self._only_with("daemon")
         c = self.checker
         fam = c.distro()["family"]
         if not c.which("ydotool"):
@@ -1053,15 +1229,39 @@ class SystemCheckService(Service):
         def write_unit():
             os.makedirs(os.path.dirname(unit), exist_ok=True)
             with open(unit, "w", encoding="utf-8") as f:
-                f.write("[Unit]\nDescription=ydotool daemon for BaseCamp Linux (key presses on Wayland)\n\n"
+                f.write("[Unit]\nDescription=ydotool daemon for %s (key presses on Wayland)\n\n"
                         "[Service]\nExecStart=%s\nRestart=on-failure\n\n"
-                        "[Install]\nWantedBy=default.target\n" % daemon)
+                        "[Install]\nWantedBy=default.target\n" % (brand.NAME, daemon))
 
         steps = [([pkexec, "/bin/sh", "-c", UINPUT_SCRIPT], PKEXEC_TIMEOUT_S),
                  write_unit,
                  ([systemctl, "--user", "daemon-reload"], 30),
                  ([systemctl, "--user", "enable", "--now", DAEMON_UNIT], 30)]
         return self._start_job("daemon", ["input"], steps)
+
+    # ── Mountain's Base Camp (Windows) ────────────────────────────────────
+    def _mountain_job(self, kind, action):
+        self._only_with(MOUNTAIN_ID)
+        if self.demo:
+            raise CommandError("not in the demo", code="demo")
+        run = self._mountain
+        if run is None:
+            from core.platform import mountain_win
+            run = mountain_win.run
+
+        def step():
+            res = run(action) or {}
+            return res.get("state") or "failed", res.get("code"), res.get("message") or ""
+        return self._start_job(kind, [MOUNTAIN_ID], [step])
+
+    def mountain_stop(self):
+        """Stops Mountain's service and processes and sets the service to
+        Manual (an elevated helper: the UAC prompt)."""
+        return self._mountain_job("mountain_stop", "stop")
+
+    def mountain_restore(self):
+        """Mountain's service back to Automatic, and started (UAC prompt)."""
+        return self._mountain_job("mountain_restore", "restore")
 
 
 def make_service(app, config_dir=None, **kw):

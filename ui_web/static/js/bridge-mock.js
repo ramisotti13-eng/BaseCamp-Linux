@@ -121,7 +121,7 @@ export function createMock(emit) {
 
   const commands = {
     "devices.state": () => ({ ok: true, present: { ...S.present }, denied: {}, keyboard_id: "everest_max" }),
-    "control.ping": () => ({ ok: true, app: "BaseCamp Linux", version: "4.0.0-dev" }),
+    "control.ping": () => ({ ok: true, app: "Alpenglow", version: "4.0.0-dev" }),
     "device_images.status": () => params.has("photo")
       ? { ok: true, imported: true, devices: { displaypad: { page: "mock:photo" } }, sources: { displaypad: { page: "DKD/DKD_Setting.png" } } }
       : { ok: true, imported: false, devices: {}, sources: {} },

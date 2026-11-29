@@ -27,8 +27,14 @@ with `gdbus call`, whether the session is locked now: logind's LockedHint
 GetActive (query_screensaver_active()). Each blocks up to two seconds, so it
 is called off the scheduler.
 
-Windows has no implementation yet (NullSessionEvents): the port adds one from
-WTSRegisterSessionNotification and the power broadcast messages.
+Windows (session_win.WinSessionEvents): a hidden message-only window hears
+WTSRegisterSessionNotification's lock and unlock and the suspend and resume
+messages; notify runs on the scheduler there too. Other systems get
+NullSessionEvents.
+
+LOCK_COMMAND is the shell command that locks the session on Linux (the
+Everest Max's "lock" OS action); launcher.run_shell locks with
+LockWorkStation when it is handed this command on Windows.
 """
 import ctypes
 import os
@@ -38,7 +44,10 @@ import signal
 import subprocess
 import time
 
-from core.platform import IS_LINUX
+from core.platform import IS_LINUX, IS_WINDOWS
+
+#: Locks the session (logind); see the module docstring for Windows.
+LOCK_COMMAND = "loginctl lock-session"
 
 
 class SessionEvents:
@@ -388,4 +397,7 @@ def session_events(scheduler):
     """The watcher for this operating system."""
     if IS_LINUX:
         return GdbusSessionEvents(scheduler)
+    if IS_WINDOWS:
+        from core.platform.session_win import WinSessionEvents
+        return WinSessionEvents(scheduler)
     return NullSessionEvents()

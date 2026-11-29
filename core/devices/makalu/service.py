@@ -53,7 +53,7 @@ from core.commands import CommandError
 from core.service import Service
 from core.devices.controller_backend import ControllerBackend
 from core.devices.makalu import device
-from core.devices.makalu.dpi_watch import DpiWatcher
+from core.platform import readers
 from core.devices.makalu import protocol as P
 
 log = logging.getLogger("basecamp.core.makalu")
@@ -153,7 +153,7 @@ class MakaluService(Service):
         self._tick = None
         #: Follows the DPI button while the mouse is plugged in (dpi_watch.py);
         #: a test passes its own factory, or None for no watcher.
-        self.dpi_watch_factory = DpiWatcher
+        self.dpi_watch_factory = readers.dpi_watch_factory()
         self._dpi_watch = None
         #: The Makalu Max read-out: runner(progress, deadline) -> report (a
         #: dict or its text). None: the probe in max_probe.py. A test or the

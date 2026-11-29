@@ -103,7 +103,7 @@ function render() {
   const { pages, i, name } = pageInfo(v);
   el.name.textContent = v.name;
   el.page.textContent = pages.length > 1 ? name : "";
-  document.title = v.name || "BaseCamp Linux";
+  document.title = v.name || "Alpenglow";
   el.nav.hidden = pages.length < 2;
   el.prev.disabled = i <= 0;
   el.next.disabled = i < 0 || i >= pages.length - 1;

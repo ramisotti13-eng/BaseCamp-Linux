@@ -631,7 +631,7 @@ DEMO_PLUGINS = [
 
 def _plugin_manifest(pid, name, version, types, description, extra):
     m = {"id": pid, "name": name, "version": version, "type": types,
-         "description": description, "author": "BaseCamp demo", "entry": "__init__"}
+         "description": description, "author": "Alpenglow demo", "entry": "__init__"}
     m.update({k: v for k, v in extra.items() if not k.startswith("_")})
     return m
 
@@ -660,7 +660,7 @@ class DemoPluginNet:
 
     def fetch_index(self, timeout=8):
         return [{"id": pid, "name": name, "version": pub, "type": types,
-                 "description": desc, "author": "BaseCamp demo",
+                 "description": desc, "author": "Alpenglow demo",
                  "url": "%s/tree/main/%s" % (DEMO_REPO, pid)}
                 for pid, name, _have, pub, types, desc, _extra in DEMO_PLUGINS]
 
@@ -799,6 +799,24 @@ class DemoSystem:
             _say("key", name)
 
 
+class DemoSessions:
+    """The media sessions in the demo (core/platform/media.py): nothing
+    plays, and a button press is printed, never sent to a real player."""
+
+    def info(self, spotify=False, cover=True):
+        return None
+
+    def has(self, spotify=True):
+        return False
+
+    def control(self, action, spotify=False):
+        _say("player", action + (" (Spotify)" if spotify else ""))
+        return None
+
+
+_DEMO_SESSIONS = DemoSessions()
+
+
 def fence():
     """Make every way to a device below the stand-ins find nothing, and
     every way to the desktop print what it would have done."""
@@ -847,6 +865,9 @@ def fence():
         platform_input.tools_status = lambda: ("xdotool", "x11")
     launcher.run_shell = lambda command: _say("run", command)
     launcher.open_target = lambda target: _say("open", target)
+    # The player (Now Playing, the Spotify keys): nothing plays, a button is printed.
+    from core.platform import media as platform_media
+    platform_media.sessions = lambda: _DEMO_SESSIONS
     def run_actions(actions, stop_event=None):
         _say("macro with %d step(s)" % len(actions or []))
         if stop_event is not None:      # a toggle macro repeats until stopped
@@ -932,7 +953,7 @@ def seed():
         _act("folder", "~"),
         _act("keypress", "XF86AudioMute",
              double=_act("keypress", "XF86AudioPlay")),
-        _act("text", "Hello from BaseCamp Linux"),
+        _act("text", "Hello from Alpenglow"),
     ] + [dict(none) for _ in range(5)]
     main_pics = {"2": pics["term"], "3": pics["web"], "4": pics["files"],
                  "5": pics["mute"], "6": pics["chat"]}
@@ -998,8 +1019,8 @@ def draw_main_picture(path, size=(240, 204)):
     d.polygon([(0, h * 0.78), (w, h * 0.42), (w, h * 0.58), (0, h)], fill=_ORANGE)
     d.polygon([(0, h * 0.86), (w, h * 0.58), (w, h * 0.64), (0, h * 0.94)], fill=_BLUE)
     font = _font(30)
-    d.text((18, 26), "BaseCamp", fill=_WHITE, font=font)
-    d.text((18, 62), "Linux", fill=_ORANGE, font=font)
+    d.text((18, 26), "Alpen", fill=_WHITE, font=font)
+    d.text((18, 62), "glow", fill=_ORANGE, font=font)
     img.save(path)
     return path
 
@@ -1080,7 +1101,7 @@ def seed_macropad():
     actions = [
         _act("shell", "x-terminal-emulator"),
         _act("url", "https://github.com/ramisotti13-eng/BaseCamp-Linux"),
-        _act("keypress", "ctrl+shift+m"), _act("text", "Hello from BaseCamp Linux"),
+        _act("keypress", "ctrl+shift+m"), _act("text", "Hello from Alpenglow"),
         _act("folder", "~"), _act("obs", "record"), _act("macro", ""),
     ] + [dict(none) for _ in range(5)]
     cfg._save_macropad_actions(actions)
@@ -1127,7 +1148,7 @@ def _seed_macros(app):
     macros = app.service("macros")
     step = lambda type_, value="", delay=0: {"type": type_, "value": value, "delay": delay}
     macros.create(name="Greeting", actions=[
-        step("text", "Hello from BaseCamp Linux", 50), step("key_tap", "enter", 0)])
+        step("text", "Hello from Alpenglow", 50), step("key_tap", "enter", 0)])
     intro = macros.create(name="Stream intro", repeat_mode="once", actions=[
         step("key_down", "ctrl"), step("key_tap", "f5", 20), step("key_up", "ctrl"),
         step("delay", "500"), step("mouse_move", "640, 360", 100),
@@ -1181,7 +1202,9 @@ def seed_log(config_dir):
 def demo_system_check(app, config_dir):
     """The system check on a stand-in Fedora where xdotool and playerctl are
     missing and the udev rule is not installed. It never shows the start
-    window (demo) and installs nothing: a job fails with "not done in the demo"."""
+    window (demo) and installs nothing: a job fails with "not done in the demo".
+    Where the system has other checks (Windows) the device library counts as
+    there and Mountain's service as stopped."""
     from core.system_check import SystemCheck
     svc = app.service("system")
     if svc is None:
@@ -1201,7 +1224,8 @@ def demo_system_check(app, config_dir):
         config_dir, environ={"XDG_SESSION_TYPE": "x11", "HOME": os.environ.get("HOME", root)},
         which=lambda name: "/usr/bin/" + name if name in present else None,
         os_release=osr, ostree_flag=os.path.join(root, "no-ostree"), rules_dirs=rules,
-        usb_root=os.path.dirname(usb), tmp_dir=root)
+        usb_root=os.path.dirname(usb), tmp_dir=root,
+        mountain_probe=lambda: [], hid_probe=lambda: True)
     svc.demo = True
 
     def runner(argv, timeout, env=None):

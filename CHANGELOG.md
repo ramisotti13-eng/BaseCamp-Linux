@@ -2,12 +2,12 @@
 
 ## [4.0.1] - 2026-11-29
 
-**A Windows version.** The same app now runs on Windows 10 and 11, as a replacement for Mountain's Base Camp; there it is called **Alpenglow** (a setup and a portable zip, both unsigned). It drives the devices through the drivers Windows has; key actions, text and macros, volume and mute, now playing and the Spotify keys, music lighting, lock and sleep work there too. Settings > System can stop Mountain's Base Camp (its service is set to manual start) and give it back. Tested on one Windows 11 PC with an Everest Max, a Makalu 67 and a DisplayPad; the Everest 60, the MacroPad and the Makalu Max were not tested on Windows. Its source is the branch `windows`; the Linux AppImage is built from `main`, which has only the fixes below.
+**A Windows version.** The same app now runs on Windows 10 and 11, as a replacement for Mountain's Base Camp; there it is called **Alpenglow** (a setup and a portable zip, both unsigned). It drives the devices through the drivers Windows has; key actions, text and macros, volume and mute, now playing and the Spotify keys, music lighting, lock and sleep work there too. Settings > System can stop Mountain's Base Camp (its service is set to manual start) and give it back. Tested on one Windows 11 PC with an Everest Max, a Makalu 67 and a DisplayPad; the Everest 60, the MacroPad and the Makalu Max were not tested on Windows.
 
-Four fixes:
+Fixes, on Linux too:
 
-- After you changed keys while a GIF key was playing, the pad could stop taking any further key change: the keys stayed as they were and the app reported the pad as idle, until the animation was stopped. A late "upload finished" from the previous upload ended the state of the next one.
-- A change made while a page was being sent to the pad (a key's text, picture or label, the rotation) could stay old on the pad; on a page with a GIF key a rotation change or a saved key label was never sent. Such changes now always send the page again.
+- After you changed keys while a GIF key was playing, the pad could stop taking any further key change: the keys stayed as they were and the app reported the pad as idle, until the animation was stopped.
+- A change made while a page was being sent to the pad (a key's text, picture or label, the rotation) could stay old on the pad; on a page with a GIF key a rotation change or a saved key label was never sent.
 - Plugins: after a plugin update the badge on Plugins under the gear stayed at 1 until the next update check, although the list already showed the new version (#118).
 - The home page could say "No device is plugged in" after a start although the devices worked, until one was plugged in again: the first device scan could finish while the page was still asking for the device list, and its result was lost (#119).
 

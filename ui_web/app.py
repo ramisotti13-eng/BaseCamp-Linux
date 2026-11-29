@@ -34,7 +34,9 @@ import argparse
 import os
 import sys
 
-TITLE = "BaseCamp Linux"
+from core import brand
+
+TITLE = brand.NAME
 SIZE = (1280, 720)          # Mountain's Base Camp opens at 1280x720 too
 MIN_SIZE = (1100, 700)
 #: Shown until the page has painted: the page's own background.
@@ -134,7 +136,7 @@ def already_running(minimized=False):
 
 
 def parse_args(argv=None):
-    ap = argparse.ArgumentParser(prog="webui.py", description="BaseCamp Linux, the new interface.")
+    ap = argparse.ArgumentParser(prog="webui.py", description="%s, the new interface." % brand.NAME)
     ap.add_argument("--demo", action="store_true",
                     help="stand-in devices and a throw-away configuration (no hardware)")
     ap.add_argument("--debug", action="store_true", help="the web inspector")
@@ -186,7 +188,7 @@ def main(argv=None, webview=None, build=None, tray=None, shell_options=None):
     if not args.demo:
         if already_running(args.minimized):
             if not args.minimized:
-                print("[BaseCamp] already running, brought the existing window to the front",
+                print("[%s] already running, brought the existing window to the front" % brand.NAME,
                       flush=True)
             return 0
         # Before anything goes online (the plugin index): see shared/tls.py.
@@ -338,8 +340,9 @@ def _exit_now(code):
 
 def _icon():
     from core import runtime
+    from core.platform.paths import WINDOW_ICON
     for base in (runtime.RES, runtime.HERE):
-        path = os.path.join(base, "resources", "app_icon_256.png")
+        path = os.path.join(base, "resources", WINDOW_ICON)
         if os.path.isfile(path):
             return path
     return None

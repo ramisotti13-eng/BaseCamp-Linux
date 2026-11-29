@@ -20,6 +20,7 @@ test that replaces hid_compat.enumerate or open_path reaches this code too.
 """
 import time
 
+import core.hw as hw
 from shared import gc_guard, hid_compat
 
 HID_AVAILABLE = hid_compat.HID_AVAILABLE
@@ -149,10 +150,11 @@ def open_command_interface():
 def find_on_bus():
     """The pad as pyusb sees it on the bus, or None. Used to tell "not
     plugged in" from "plugged in but interface 3 missing" (the usbhid
-    interface-order quirk, #36). None as well when pyusb is missing."""
-    if not PYUSB_AVAILABLE:
+    interface-order quirk, #36). None as well when pyusb is missing on Linux;
+    on Windows core.hw answers from hidapi and needs no libusb."""
+    if hw.KERNEL_DRIVER_STEPS and not PYUSB_AVAILABLE:
         return None
-    return usb.core.find(idVendor=VID, idProduct=PID)
+    return hw.find_usb(VID, PID)
 
 
 # ── USB helpers ───────────────────────────────────────────────────────────────
@@ -160,7 +162,7 @@ def find_on_bus():
 def open_interfaces():
     if not HID_AVAILABLE:
         raise RuntimeError("hidapi not installed (pip install hid)")
-    if not PYUSB_AVAILABLE:
+    if hw.KERNEL_DRIVER_STEPS and not PYUSB_AVAILABLE:
         raise RuntimeError("PyUSB not installed (pip install pyusb)")
     # Force GC so previous Device wrappers are fully freed before find() — prevents
     # libusb refcount assertion when old Python objects haven't been collected yet.
@@ -179,12 +181,13 @@ def open_interfaces():
         try:
             hid_dev = hid_compat.open_path(device_path)
             hid_dev.nonblocking = False
-            usb_dev = usb.core.find(idVendor=VID, idProduct=PID)
+            usb_dev = hw.find_usb(VID, PID)
             if usb_dev is None:
                 hid_dev.close()
                 raise RuntimeError("DisplayPad not found via PyUSB")
-            usb.util.claim_interface(usb_dev, 1)
-            init_handshake_ctrl(usb_dev)
+            hw.claim(usb_dev, 1)
+            if hw.KERNEL_DRIVER_STEPS:
+                init_handshake_ctrl(usb_dev)
             return usb_dev, hid_dev
         except Exception as e:
             last_err = e
@@ -323,11 +326,11 @@ def init_handshake_ctrl(usb_dev):
 
 def close_interfaces(usb_dev, hid_dev):
     try:
-        usb.util.release_interface(usb_dev, 1)
+        hw.release(usb_dev, 1)
     except Exception:
         pass
     try:
-        usb.util.dispose_resources(usb_dev)
+        hw.dispose(usb_dev)
     except Exception:
         pass
     try:

@@ -67,8 +67,10 @@ try:
                 # Said once: the helpers the application starts (controllers,
                 # tray) inherit the variable and stay quiet, so the line does
                 # not end up in every controller's stderr.
+                # The prefix is core/brand.py NAME, written out: nothing of the
+                # application may be imported before the overlay is decided.
                 if os.environ.get("BASECAMP_OVERLAY_SKIPPED") != _ver:
-                    print("[BaseCamp] source overlay %s is %s this build (%s); not used"
+                    print("[Alpenglow] source overlay %s is %s this build (%s); not used"
                           % (_ver, "older than" if _okey else "not comparable with", _bundled),
                           file=sys.stderr, flush=True)
                 os.environ["BASECAMP_OVERLAY_SKIPPED"] = _ver

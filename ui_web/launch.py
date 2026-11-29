@@ -21,9 +21,11 @@ import importlib
 import os
 import sys
 
+from core import brand
+
 #: What the console says when the classic interface starts in place of the
 #: web one; `{why}` is the reason from ready().
-FALLBACK_LINE = ("[BaseCamp] The new interface cannot start ({why}); starting the "
+FALLBACK_LINE = ("[" + brand.NAME + "] The new interface cannot start ({why}); starting the "
                  "classic one. --classic starts it directly.")
 
 #: Variables the web window's toolkit reads that this module or pywebview
@@ -59,7 +61,9 @@ def prepare_environment(environ=None, frozen=None):
     """Settings the toolkit reads when it loads, so they go in first.
 
     - The AppImage carries the Qt backend only, through PySide6: pywebview
-      and qtpy are told so instead of trying GTK and PyQt first.
+      and qtpy are told so instead of trying GTK and PyQt first. The Windows
+      build carries pywebview's native backend (WebView2), which it picks
+      without being told.
     - In a Wayland session with XWayland the window runs as an X11 client.
       It is frameless and moves itself when its top bar is dragged, which a
       Wayland client cannot do (the compositor places windows), and its saved
@@ -80,7 +84,7 @@ def prepare_environment(environ=None, frozen=None):
     except Exception:
         pass
     wanted = {}
-    if frozen:
+    if frozen and sys.platform.startswith("linux"):
         wanted["PYWEBVIEW_GUI"] = "qt"
         wanted["QT_API"] = "pyside6"
     if sys.platform.startswith("linux") and env.get("WAYLAND_DISPLAY") and env.get("DISPLAY"):
@@ -132,13 +136,25 @@ def system_webview_outside_venv(prefix=None, base_prefix=None, path=None,
     return None
 
 
-def find_backend(environ=None, importer=None, venv_hint=None):
+def webview2_missing(reader=None):
+    """The reason line when Windows has no WebView2 runtime, else None. The
+    window cannot open without it; the reason goes the way every other
+    "cannot start" reason goes (ready() returns it, the classic interface
+    starts with one console line)."""
+    from core.platform import winsys
+    if winsys.webview2_version(reader):
+        return None
+    return "WebView2 runtime missing: " + winsys.WEBVIEW2_DOWNLOAD
+
+
+def find_backend(environ=None, importer=None, venv_hint=None, webview2_reader=None):
     """(backend, None) when the web window can open here, else (None, why).
 
     `backend` is "qt" or "gtk" on Linux, the name pywebview's guilib would
     pick, found the way it finds it: by importing webview.platforms.<name>.
-    `importer` (importlib.import_module) and `venv_hint`
-    (system_webview_outside_venv) are for tests."""
+    On Windows the WebView2 runtime has to be installed (webview2_missing).
+    `importer` (importlib.import_module), `venv_hint`
+    (system_webview_outside_venv) and `webview2_reader` are for tests."""
     env = os.environ if environ is None else environ
     imp = importer or importlib.import_module
     try:
@@ -155,6 +171,10 @@ def find_backend(environ=None, importer=None, venv_hint=None):
     except Exception as e:
         return None, "pywebview does not load: %s" % _short(e)
     if not sys.platform.startswith("linux"):
+        if sys.platform == "win32":
+            missing = webview2_missing(webview2_reader)
+            if missing:
+                return None, missing
         return "native", None
     errors = []
     for name in backend_order(env):

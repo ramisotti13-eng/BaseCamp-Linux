@@ -98,7 +98,7 @@ Add these to `lang/en.json` and `lang/de.json`. The page works without them (Eng
 | `macro_step_profile` | Switch profile | Profil wechseln |
 | `macro_net_wait` | Wait for the answer | Auf die Antwort warten |
 | `macro_net_help` | The request goes out on its own, so the macro goes on at once. Tick the box to wait for the answer (at most 5 seconds). A failure does not stop the macro. Headers and the MQTT password are secret: a phone sees them as <hidden>, and an exported macro file has them empty. | Die Anfrage läuft für sich, das Makro macht sofort weiter. Mit dem Haken wartet es auf die Antwort (höchstens 5 Sekunden). Ein Fehler hält das Makro nicht an. Header und das MQTT-Passwort sind geheim: Ein Handy sieht sie als <hidden>, und eine exportierte Makro-Datei hat sie leer. |
-| `set_obs_help` | BaseCamp connects to OBS Studio over its WebSocket server (Tools, WebSocket Server Settings in OBS). | BaseCamp verbindet sich mit OBS Studio über dessen WebSocket-Server (in OBS: Werkzeuge, WebSocket-Servereinstellungen). |
+| `set_obs_help` | Alpenglow connects to OBS Studio over its WebSocket server (Tools, WebSocket Server Settings in OBS). | Alpenglow verbindet sich mit OBS Studio über dessen WebSocket-Server (in OBS: Werkzeuge, WebSocket-Servereinstellungen). |
 | `set_obs_password_help` | Leave it empty to keep the saved password. | Leer lassen, um das gespeicherte Passwort zu behalten. |
 | `set_plugin_err_no_manifest` | No plugin.json found | Keine plugin.json gefunden |
 | `set_plugin_err_no_id` | No id in plugin.json | Keine id in der plugin.json |
@@ -116,7 +116,7 @@ Add these to `lang/en.json` and `lang/de.json`. The page works without them (Eng
 | `photo_hint_hide` | Hide this hint | Hinweis ausblenden |
 | `photo_hint_show` | Show the hint on the drawings again | Hinweis auf den Zeichnungen wieder anzeigen |
 | `set_photos_title` | Device photos | Gerätefotos |
-| `set_photos_explain` | The photos are read from your own Mountain Base Camp and copied to your configuration. BaseCamp Linux never ships them. | Die Fotos werden aus deinem eigenen Mountain Base Camp gelesen und in deine Konfiguration kopiert. BaseCamp Linux liefert sie nie mit. |
+| `set_photos_explain` | The photos are read from your own Mountain Base Camp and copied to your configuration. Alpenglow never ships them. | Die Fotos werden aus deinem eigenen Mountain Base Camp gelesen und in deine Konfiguration kopiert. Alpenglow liefert sie nie mit. |
 | `set_photos_imported` | Using photos from {source} | Fotos aus {source} werden verwendet |
 | `set_photos_none` | Not imported: the drawings are shown | Nicht importiert: es werden die Zeichnungen gezeigt |
 | `set_photos_found` | Base Camp found in {path} | Base Camp gefunden in {path} |
@@ -325,10 +325,10 @@ UI-3 (Everest Max), also in `strings.js`:
 | `em_sync_btn` | Sync time now | Zeit jetzt abgleichen |
 | `em_sync_sending` | Syncing the time… | Zeit wird abgeglichen… |
 | `em_sync_done` | Time synced | Zeit abgeglichen |
-| `em_reset_title` | Clear BaseCamp actions | BaseCamp-Aktionen löschen |
+| `em_reset_title` | Clear Alpenglow actions | Alpenglow-Aktionen löschen |
 | `em_reset_msg` | Writes the D-key actions into the keyboard's flash again, which clears the actions this app set. | Schreibt die D-Tasten-Aktionen erneut in den Flash der Tastatur und löscht damit die von dieser App gesetzten Aktionen. |
-| `em_reset_btn` | Clear BaseCamp actions | BaseCamp-Aktionen löschen |
-| `em_reset_sending` | Clearing BaseCamp actions… | BaseCamp-Aktionen werden gelöscht… |
+| `em_reset_btn` | Clear Alpenglow actions | Alpenglow-Aktionen löschen |
+| `em_reset_sending` | Clearing Alpenglow actions… | Alpenglow-Aktionen werden gelöscht… |
 | `ie_title` | Choose image | Bild auswählen |
 | `ie_file` | File | Datei |
 | `ie_browse` | Browse | Durchsuchen |
@@ -480,9 +480,9 @@ Wird in {n}s zurückgesetzt... |
 | `monitor_title` | Monitor Mode | Monitor-Modus |
 | `monitor_start` | Start Monitor Mode | Monitor-Modus starten |
 | `monitor_stop` | Stop Monitor Mode | Monitor-Modus stoppen |
-| `reset_buttons_done` | BaseCamp actions cleared ✓ | BaseCamp-Aktionen gelöscht ✓ |
+| `reset_buttons_done` | Alpenglow actions cleared ✓ | Alpenglow-Aktionen gelöscht ✓ |
 | `reset_buttons_error` | Flash error | Flash-Fehler |
-| `reset_buttons_note` | Note: only clears actions set in this app. Key remaps set in Windows BaseCamp (e.g. Shift+Tab, Suspend) are stored in the keyboard's firmware and can only be removed in Windows BaseCamp. | Hinweis: löscht nur in dieser App gesetzte Aktionen. In Windows BaseCamp gesetzte Tastenumbelegungen (z. B. Shift+Tab, Suspend) liegen in der Firmware der Tastatur und lassen sich nur dort entfernen. |
+| `reset_buttons_note` | Note: only clears actions set in this app. Key remaps set in Mountain's Base Camp (e.g. Shift+Tab, Suspend) are stored in the keyboard's firmware and can only be removed in Mountain's Base Camp. | Hinweis: löscht nur in dieser App gesetzte Aktionen. In Mountains Base Camp gesetzte Tastenumbelegungen (z. B. Shift+Tab, Suspend) liegen in der Firmware der Tastatur und lassen sich nur dort entfernen. |
 | `custom_rgb_all_black` | All Black | Alle schwarz |
 | `custom_rgb_all_white` | All White | Alle weiß |
 | `custom_rgb_apply` | Apply to Keyboard | Auf Tastatur anwenden |
@@ -550,7 +550,7 @@ Wird in {n}s zurückgesetzt... |
 | `mp_ready` | MacroPad ready | MacroPad bereit |
 | `mp_save_device` | Save to pad | Auf dem Pad speichern |
 | `mp_save_failed` | Not saved: {err} | Nicht gespeichert: {err} |
-| `mp_save_help` | Save to pad keeps the lighting on the MacroPad when it runs without BaseCamp. | Auf dem Pad speichern behält die Beleuchtung im MacroPad, auch ohne BaseCamp. |
+| `mp_save_help` | Save to pad keeps the lighting on the MacroPad when it runs without Alpenglow. | Auf dem Pad speichern behält die Beleuchtung im MacroPad, auch ohne Alpenglow. |
 | `mp_saved` | Saved on the pad ✓ | Auf dem Pad gespeichert ✓ |
 | `mp_type_missing` | Bound to “{type}”, which is not installed here | Belegt mit „{type}“, das hier nicht installiert ist |
 | `no_device_keyboard` | No keyboard detected | Kein Keyboard erkannt |
@@ -577,7 +577,7 @@ Wird in {n}s zurückgesetzt... |
 | `dp_lib_all` | All | Alle |
 | `dp_lib_own` | My pictures | Eigene Bilder |
 | `dp_lib_empty` | Nothing here yet. Pictures you give a key are kept in the library, and icon packs from the Settings show up here too. | Noch nichts da. Bilder, die du einer Taste gibst, bleiben in der Bibliothek, und Icon-Packs aus den Einstellungen erscheinen ebenfalls hier. |
-| `shell_update_toast` | BaseCamp {ver} is available | BaseCamp {ver} ist verfügbar |
+| `shell_update_toast` | Alpenglow {ver} is available | Alpenglow {ver} ist verfügbar |
 | `shell_update_open` | Show | Anzeigen |
 | `plugin_updates_one` | An update is available for 1 plugin | Für 1 Plugin gibt es ein Update |
 | `plugin_updates_many` | Updates are available for {n} plugins | Für {n} Plugins gibt es Updates |
@@ -716,9 +716,9 @@ Wird in {n}s zurückgesetzt... |
 | `dp_lock_none` | Nothing (the pages stay) | Nichts (die Seiten bleiben) |
 | `dp_lock_clock` | Clock | Uhr |
 | `dp_lock_picture` | Own picture | Eigenes Bild |
-| `dp_lock_logo` | BaseCamp logo | BaseCamp-Logo |
+| `dp_lock_logo` | Alpenglow logo | Alpenglow-Logo |
 | `dp_lock_off` | Off | Aus |
-| `dp_lock_help` | When the computer locks or goes to sleep, the DisplayPad shows a clock, your own picture or the BaseCamp logo across its keys, or turns off. Unlocking brings the page back; meanwhile the keys do nothing. | Wenn der PC gesperrt wird oder in den Ruhezustand geht, zeigt das DisplayPad über alle Tasten eine Uhr, dein eigenes Bild oder das BaseCamp-Logo, oder es schaltet sich aus. Beim Entsperren kehrt die Seite zurück; bis dahin tun die Tasten nichts. |
+| `dp_lock_help` | When the computer locks or goes to sleep, the DisplayPad shows a clock, your own picture or the Alpenglow logo across its keys, or turns off. Unlocking brings the page back; meanwhile the keys do nothing. | Wenn der PC gesperrt wird oder in den Ruhezustand geht, zeigt das DisplayPad über alle Tasten eine Uhr, dein eigenes Bild oder das Alpenglow-Logo, oder es schaltet sich aus. Beim Entsperren kehrt die Seite zurück; bis dahin tun die Tasten nichts. |
 | `dp_lock_pick` | Choose picture | Bild wählen |
 | `dp_lock_no_picture` | No picture chosen | Kein Bild gewählt |
 | `dp_lock_preview` | Preview | Vorschau |
@@ -866,7 +866,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `dp_startup_title` | Start-up picture | Startbild |
 | `dp_startup_help` | The picture the DisplayPad shows when it is plugged in (800 x 240). It is stored in the DisplayPad. | Das Bild, das der DisplayPad beim Einstecken zeigt (800 × 240). Es wird im DisplayPad gespeichert. |
 | `dp_startup_pick` | Choose picture… | Bild wählen… |
-| `dp_startup_logo` | BaseCamp Linux logo | BaseCamp-Linux-Logo |
+| `dp_startup_logo` | Alpenglow logo | Alpenglow-Logo |
 | `dp_startup_preview` | Last start-up picture written | Zuletzt geschriebenes Startbild |
 | `dp_startup_unknown` | The current one cannot be read from the pad | Das aktuelle lässt sich nicht aus dem DisplayPad lesen |
 | `dp_startup_confirm_title` | Save start-up picture | Startbild speichern |
@@ -885,8 +885,8 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `upd_whats_new` | What's new | Was ist neu? |
 | `upd_updated_toast` | Updated to {ver}. | Auf {ver} aktualisiert. |
 | `settings_ui_classic` | Switch to the classic interface | Zur klassischen Ansicht wechseln |
-| `settings_ui_classic_hint` | The interface of BaseCamp Linux 3.x. You can come back in its settings. | Die Oberfläche von BaseCamp Linux 3.x. Zurück geht es in ihren Einstellungen. |
-| `settings_ui_classic_confirm` | BaseCamp Linux starts again in the classic interface. Your settings stay as they are. | BaseCamp Linux startet neu in der klassischen Ansicht. Deine Einstellungen bleiben, wie sie sind. |
+| `settings_ui_classic_hint` | The interface of 3.x (formerly BaseCamp Linux). You can come back in its settings. | Die Oberfläche von 3.x (früher BaseCamp Linux). Zurück geht es in ihren Einstellungen. |
+| `settings_ui_classic_confirm` | Alpenglow starts again in the classic interface. Your settings stay as they are. | Alpenglow startet neu in der klassischen Ansicht. Deine Einstellungen bleiben, wie sie sind. |
 | `settings_ui_restart` | Restart | Neu starten |
 | `settings_ui_classic_btn` | Classic interface | Klassische Ansicht |
 | `remote_pads` | Pads | Pads |
@@ -894,7 +894,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `remote_grid` | {rows} × {cols} keys | {rows} × {cols} Tasten |
 | `remote_real_pad` | The pad on the PC | Das Pad am PC |
 | `remote_virtual_pad` | Virtual pad | Virtuelles Pad |
-| `remote_no_pads` | No pads yet. Create a virtual pad in BaseCamp Linux on the PC, or plug in the DisplayPad. | Noch keine Pads. Lege in BaseCamp Linux am PC ein virtuelles Pad an oder schließe das DisplayPad an. |
+| `remote_no_pads` | No pads yet. Create a virtual pad in Alpenglow on the PC, or plug in the DisplayPad. | Noch keine Pads. Lege in Alpenglow am PC ein virtuelles Pad an oder schließe das DisplayPad an. |
 | `remote_hold_hint` | Long press a key to change it. | Lange auf eine Taste drücken, um sie zu ändern. |
 | `remote_home_hint` | Tip: put this page on your home screen (browser menu, "Add to Home screen"). | Tipp: Lege diese Seite auf den Startbildschirm (Browsermenü, "Zum Startbildschirm hinzufügen"). |
 | `remote_back` | Back to the pads | Zurück zu den Pads |
@@ -908,11 +908,11 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `remote_dp_absent` | The DisplayPad is not connected. | Das DisplayPad ist nicht angeschlossen. |
 | `remote_pad_gone` | This pad was deleted on the PC. | Dieses Pad wurde am PC gelöscht. |
 | `remote_press_failed` | The key could not be pressed: {err} | Die Taste ließ sich nicht drücken: {err} |
-| `remote_offline` | No connection to the PC. Is BaseCamp Linux running and remote access on? | Keine Verbindung zum PC. Läuft BaseCamp Linux und ist der Fernzugriff an? |
+| `remote_offline` | No connection to the PC. Is Alpenglow running and remote access on? | Keine Verbindung zum PC. Läuft Alpenglow und ist der Fernzugriff an? |
 | `remote_retry` | Try again | Erneut versuchen |
 | `remote_loading` | Loading… | Lädt… |
 | `remote_pair_title` | Pair this phone | Dieses Handy koppeln |
-| `remote_pair_intro` | In BaseCamp Linux on the PC, open remote access in the settings, choose "Pair a device" and type the code shown there. | Öffne in BaseCamp Linux am PC in den Einstellungen den Fernzugriff, wähle "Gerät koppeln" und gib den Code ein, der dort steht. |
+| `remote_pair_intro` | In Alpenglow on the PC, open remote access in the settings, choose "Pair a device" and type the code shown there. | Öffne in Alpenglow am PC in den Einstellungen den Fernzugriff, wähle "Gerät koppeln" und gib den Code ein, der dort steht. |
 | `remote_pair_code` | Code | Code |
 | `remote_pair_btn` | Pair | Koppeln |
 | `remote_pairing` | Pairing… | Wird gekoppelt… |
@@ -1321,14 +1321,14 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | key | English | German |
 |---|---|---|
 | `comp_title` | Bitfocus Companion | Bitfocus Companion |
-| `comp_help` | BaseCamp shows DisplayPad pages and virtual pads in Bitfocus Companion as button surfaces of their own, through Companion's Satellite API (on by default, port 16622). Give a page to Companion on its page under Key binding, a virtual pad under its bar. | BaseCamp zeigt DisplayPad-Seiten und virtuelle Pads in Bitfocus Companion als eigene Tastenfelder an, über die Satellite-API von Companion (standardmäßig an, Port 16622). Eine Seite gibst du Companion unter Tastenbelegung bei der Seite, ein virtuelles Pad unter seiner Leiste. |
+| `comp_help` | Alpenglow shows DisplayPad pages and virtual pads in Bitfocus Companion as button surfaces of their own, through Companion's Satellite API (on by default, port 16622). Give a page to Companion on its page under Key binding, a virtual pad under its bar. | Alpenglow zeigt DisplayPad-Seiten und virtuelle Pads in Bitfocus Companion als eigene Tastenfelder an, über die Satellite-API von Companion (standardmäßig an, Port 16622). Eine Seite gibst du Companion unter Tastenbelegung bei der Seite, ein virtuelles Pad unter seiner Leiste. |
 | `comp_enable` | Connect to Companion | Mit Companion verbinden |
 | `comp_host` | Host | Host |
 | `comp_port` | Port | Port |
 | `comp_brightness` | Companion may set the brightness | Companion darf die Helligkeit setzen |
 | `comp_brightness_help` | Only while its page is on the DisplayPad; it is not stored. | Nur solange seine Seite auf dem DisplayPad ist; sie wird nicht gespeichert. |
 | `comp_long_press` | Hold key 1 for 2 seconds to leave a Companion page | Taste 1 zwei Sekunden halten verlässt eine Companion-Seite |
-| `comp_long_press_help` | Companion's buttons cannot switch BaseCamp pages. Without this, a page key on another page or the page's timeout leaves it. | Die Tasten von Companion können keine BaseCamp-Seiten wechseln. Ohne dies verlässt man die Seite über eine Seitentaste auf einer anderen Seite oder die Zeitschaltung der Seite. |
+| `comp_long_press_help` | Companion's buttons cannot switch Alpenglow pages. Without this, a page key on another page or the page's timeout leaves it. | Die Tasten von Companion können keine Alpenglow-Seiten wechseln. Ohne dies verlässt man die Seite über eine Seitentaste auf einer anderen Seite oder die Zeitschaltung der Seite. |
 | `comp_save` | Save | Speichern |
 | `comp_test` | Test connection | Verbindung testen |
 | `comp_testing` | Asking Companion… | Frage Companion… |
@@ -1403,7 +1403,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `scn_deferred` | The PC is locked or dimmed. The scene is applied when it wakes. | Der PC ist gesperrt oder gedimmt. Die Szene wird danach angewendet. |
 | `scn_pending` | Waiting for the unlock: {name} | Wartet auf das Entsperren: {name} |
 | `scn_sched` | Schedule | Zeitplan |
-| `scn_sched_help` | Applies a scene at a time, or at sunrise or sunset. It runs while Base Camp is running. | Wendet eine Szene zu einer Uhrzeit oder bei Sonnenaufgang oder -untergang an. Es läuft, solange Base Camp läuft. |
+| `scn_sched_help` | Applies a scene at a time, or at sunrise or sunset. It runs while Alpenglow is running. | Wendet eine Szene zu einer Uhrzeit oder bei Sonnenaufgang oder -untergang an. Es läuft, solange Alpenglow läuft. |
 | `scn_sched_none` | No entries yet. | Noch keine Einträge. |
 | `scn_add_entry` | Add entry | Eintrag hinzufügen |
 | `scn_entry_enabled` | Entry is on | Eintrag ist an |
@@ -1431,7 +1431,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `scn_loc_help` | Degrees, north and east are positive, for example 52.52 and 13.40 for Berlin. Used only to work out sunrise and sunset on this PC; nothing is sent anywhere. | Grad, Nord und Ost sind positiv, zum Beispiel 52,52 und 13,40 für Berlin. Wird nur gebraucht, um Sonnenaufgang und -untergang auf diesem PC auszurechnen; es wird nichts gesendet. |
 | `scn_bad_coord` | Latitude is -90 to 90, longitude -180 to 180. | Der Breitengrad geht von -90 bis 90, der Längengrad von -180 bis 180. |
 | `scn_catchup` | Catch up at start | Beim Start nachholen |
-| `scn_catchup_help` | When Base Camp starts or the PC wakes after the time of an entry today, apply the latest missed one once. Off: only an entry within 5 minutes of its time runs. | Wenn Base Camp startet oder der PC aufwacht, nachdem die Zeit eines Eintrags heute vorbei ist, wird der letzte verpasste einmal angewendet. Aus: Nur ein Eintrag, dessen Zeit höchstens 5 Minuten zurückliegt, läuft. |
+| `scn_catchup_help` | When Alpenglow starts or the PC wakes after the time of an entry today, apply the latest missed one once. Off: only an entry within 5 minutes of its time runs. | Wenn Alpenglow startet oder der PC aufwacht, nachdem die Zeit eines Eintrags heute vorbei ist, wird der letzte verpasste einmal angewendet. Aus: Nur ein Eintrag, dessen Zeit höchstens 5 Minuten zurückliegt, läuft. |
 | `scn_sched_save` | Save schedule | Zeitplan speichern |
 | `action_type_scene` | Scene | Szene |
 | `action_type_scene_hint` | Applies a scene (the lighting of your devices and their profiles) when the key is pressed. | Wendet beim Tastendruck eine Szene an (Beleuchtung und Profile deiner Geräte). |
@@ -1447,7 +1447,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | key | English | German |
 |---|---|---|
 | `ha_title` | Home Assistant | Home Assistant |
-| `ha_help` | BaseCamp shows your devices in Home Assistant through an MQTT broker (for example the Mosquitto add-on) and MQTT discovery: the lighting, the active profile, the scenes, whether a device is connected and whether the PC is locked. Turn on the MQTT integration in Home Assistant; the devices then appear by themselves. | BaseCamp zeigt deine Geräte in Home Assistant über einen MQTT-Broker (zum Beispiel das Mosquitto-Add-on) und MQTT-Discovery: die Beleuchtung, das aktive Profil, die Szenen, ob ein Gerät verbunden ist und ob der PC gesperrt ist. Schalte in Home Assistant die MQTT-Integration ein; die Geräte erscheinen dann von selbst. |
+| `ha_help` | Alpenglow shows your devices in Home Assistant through an MQTT broker (for example the Mosquitto add-on) and MQTT discovery: the lighting, the active profile, the scenes, whether a device is connected and whether the PC is locked. Turn on the MQTT integration in Home Assistant; the devices then appear by themselves. | Alpenglow zeigt deine Geräte in Home Assistant über einen MQTT-Broker (zum Beispiel das Mosquitto-Add-on) und MQTT-Discovery: die Beleuchtung, das aktive Profil, die Szenen, ob ein Gerät verbunden ist und ob der PC gesperrt ist. Schalte in Home Assistant die MQTT-Integration ein; die Geräte erscheinen dann von selbst. |
 | `ha_enable` | Connect to Home Assistant (MQTT) | Mit Home Assistant verbinden (MQTT) |
 | `ha_host` | Broker | Broker |
 | `ha_port` | Port | Port |
@@ -1506,6 +1506,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `fx_watch_watching` | Notifications are noticed | Benachrichtigungen werden bemerkt |
 | `fx_watch_refused` | The desktop does not let the app read notifications | Der Desktop lässt das Mitlesen nicht zu |
 | `fx_watch_unavailable` | No session bus found: notifications cannot be noticed | Kein Sitzungsbus gefunden: Benachrichtigungen werden nicht bemerkt |
+| `fx_watch_unsupported` | Windows does not let this app read notifications | Windows lässt diese App keine Benachrichtigungen mitlesen |
 | `fx_dnd` | Respect the desktop's "Do not disturb" | „Nicht stören“ des Desktops beachten |
 | `fx_quiet` | Quiet hours | Ruhezeit |
 | `fx_quiet_from` | From | Von |
@@ -1534,13 +1535,13 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `fx_seen_none` | App names appear here once an app has shown a notification while this is on. | App-Namen erscheinen hier, sobald eine App bei eingeschalteter Funktion eine Benachrichtigung gezeigt hat. |
 | `fx_notify_devices_note` | Only live writes, nothing is saved to a device. The Makalu is left out: it saves every lighting change in its memory. The Everest Max and the Everest 60 need about a second per change and blink more slowly. The DisplayPad has no colours: its light goes dark briefly. Nothing blinks while the PC is locked. | Nur Live-Befehle, nichts wird im Gerät gespeichert. Die Makalu ist nicht dabei: Sie speichert jede Lichtänderung in ihrem Speicher. Everest Max und Everest 60 brauchen etwa eine Sekunde pro Änderung und blinken langsamer. Das DisplayPad hat keine Farben: Sein Licht wird kurz dunkel. Bei gesperrtem PC blinkt nichts. |
 | `fx_music_title` | Lighting follows the music | Licht folgt der Musik |
-| `fx_music_help` | The lighting pulses with what the PC plays. The level comes from the chosen sound source, normally what the PC is playing now (parec or pw-record); nothing is recorded or saved. | Die Beleuchtung pulsiert mit dem, was der PC abspielt. Der Pegel kommt aus der gewählten Tonquelle, normalerweise dem, was der PC gerade abspielt (parec oder pw-record); nichts wird aufgenommen oder gespeichert. |
+| `fx_music_help` | The lighting pulses with what the PC plays. The level comes from the chosen sound source, normally what the PC is playing now; nothing is recorded or saved. | Die Beleuchtung pulsiert mit dem, was der PC abspielt. Der Pegel kommt aus der gewählten Tonquelle, normalerweise dem, was der PC gerade abspielt; nichts wird aufgenommen oder gespeichert. |
 | `fx_music_enable` | Lighting follows the music | Licht folgt der Musik |
 | `fx_music_off` | Off | Aus |
 | `fx_music_playing` | Music is playing | Musik läuft |
 | `fx_music_silent` | Silent: the lighting is as always | Still: Das Licht ist wie immer |
 | `fx_music_paused` | Paused: the PC is locked or its lighting is dimmed | Pausiert: Der PC ist gesperrt oder das Licht gedimmt |
-| `fx_music_no_tool` | parec or pw-record is missing (Settings, System) | parec oder pw-record fehlt (Einstellungen, System) |
+| `fx_music_no_tool` | The program that reads the sound level is missing (Settings, System) | Das Programm zum Lesen des Pegels fehlt (Einstellungen, System) |
 | `fx_music_failed` | The level cannot be read ({tool}) | Der Pegel lässt sich nicht lesen ({tool}) |
 | `fx_mode` | Effect (all devices) | Effekt (alle Geräte) |
 | `fx_mode_brightness` | Brightness pulses | Helligkeit pulsiert |
@@ -1608,7 +1609,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | key | English | German |
 |---|---|---|
 | `feat_rail` | Features | Funktionen |
-| `feat_intro` | Optional parts of BaseCamp. Off, they do nothing and their pages and key types are hidden; keys you made stay. A switch acts at once. | Optionale Teile von BaseCamp. Aus tun sie nichts, ihre Seiten und Tastentypen sind ausgeblendet; angelegte Tasten bleiben erhalten. Ein Schalter wirkt sofort. |
+| `feat_intro` | Optional parts of Alpenglow. Off, they do nothing and their pages and key types are hidden; keys you made stay. A switch acts at once. | Optionale Teile von Alpenglow. Aus tun sie nichts, ihre Seiten und Tastentypen sind ausgeblendet; angelegte Tasten bleiben erhalten. Ein Schalter wirkt sofort. |
 | `feat_group_integrations` | Integrations | Integrationen |
 | `feat_group_light` | Lighting | Licht |
 | `feat_group_keys` | Extra keys | Zusatz-Tasten |
@@ -1665,3 +1666,49 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `pre_delete_ask` | Delete the preset “{name}”? | Die Vorlage „{name}“ löschen? |
 | `pre_builtin` | Built-in presets cannot be changed. Choose another name. | Eingebaute Vorlagen lassen sich nicht ändern. Bitte einen anderen Namen wählen. |
 | `pre_missing` | This preset no longer exists. | Diese Vorlage gibt es nicht mehr. |
+| `sys_win_note_title` | Please note | Bitte beachten |
+| `sys_win_mountain` | Mountain Base Camp is running and also drives your devices. Stop it in Settings > System (or close it yourself) so only Alpenglow talks to them. | Mountain Base Camp läuft noch und steuert die Geräte ebenfalls. Beende es unter Einstellungen > System (oder selbst), damit nur Alpenglow mit ihnen spricht. |
+| `sys_win_hid` | Device library missing: install the hidapi package | Gerätebibliothek fehlt: Paket hidapi installieren |
+| `sys_later` | not available yet on Windows | unter Windows noch nicht verfügbar |
+| `sys_toast_later` | {feature}: not available yet on Windows | {feature}: unter Windows noch nicht verfügbar |
+| `sys_pc_title` | This PC | Dieser PC |
+| `sys_hid_name` | Device library (hidapi) | Gerätebibliothek (hidapi) |
+| `sys_hid_help` | Without it no device works. | Ohne sie funktioniert kein Gerät. |
+| `sys_webview2_version` | Version {ver} | Version {ver} |
+| `sys_winpkgs_audio` | Sound functions (volume, mic, music level) | Klangfunktionen (Lautstärke, Mikrofon, Musikpegel) |
+| `sys_winpkgs_media` | Media functions (now playing, Spotify keys) | Medienfunktionen (Wiedergabe, Spotify-Tasten) |
+| `sys_winpkgs_help` | Python packages missing, these functions are off: {names}. Install them with pip into the app's Python. | Python-Pakete fehlen, diese Funktionen sind aus: {names}. Mit pip in das Python der App installieren. |
+| `sys_mountain_running` | running: {names} | läuft: {names} |
+| `sys_mountain_off` | not running | läuft nicht |
+| `sys_mountain_stop` | Stop Mountain's Base Camp | Mountain Base Camp beenden |
+| `sys_mountain_restore` | Give Mountain's Base Camp back | Mountain Base Camp wieder einschalten |
+| `sys_mountain_stop_title` | Stop Mountain's Base Camp? | Mountain Base Camp beenden? |
+| `sys_mountain_stop_confirm` | Then only Alpenglow drives your devices. Alpenglow will: | Danach steuert nur noch Alpenglow deine Geräte. Alpenglow wird: |
+| `sys_mountain_stop_d_service` | stop Mountain's service and set it to manual start, so it no longer starts with Windows | den Dienst von Mountain anhalten und auf manuellen Start stellen, damit er nicht mehr mit Windows startet |
+| `sys_mountain_stop_d_procs` | end its programs: the Base Camp window, its service process and the DisplayPad worker | seine Programme beenden: das Fenster von Base Camp, den Dienstprozess und den DisplayPad-Worker |
+| `sys_mountain_d_admin` | Windows will ask for administrator rights for this. | Windows fragt dafür nach Administratorrechten. |
+| `sys_mountain_stop_d_undo` | You can undo it here at any time with “Give Mountain's Base Camp back”. Its settings and files stay as they are. | Rückgängig machen geht hier jederzeit mit „Mountain Base Camp wieder einschalten“. Seine Einstellungen und Dateien bleiben, wie sie sind. |
+| `sys_mountain_stop_ok` | Stop | Beenden |
+| `sys_mountain_restore_title` | Give Mountain's Base Camp back? | Mountain Base Camp wieder einschalten? |
+| `sys_mountain_restore_confirm` | Mountain's service will start with Windows again and is started now. Then Mountain's Base Camp drives your devices too: close Alpenglow while you use it. | Der Dienst von Mountain startet wieder mit Windows und wird jetzt gestartet. Dann steuert Mountain Base Camp deine Geräte ebenfalls: Beende Alpenglow, solange du es benutzt. |
+| `sys_mountain_restore_ok` | Give back | Wieder einschalten |
+| `sys_mountain_start_automatic` | Its service starts with Windows. | Sein Dienst startet mit Windows. |
+| `sys_mountain_start_manual` | Its service does not start with Windows (manual start). | Sein Dienst startet nicht mit Windows (manueller Start). |
+| `sys_mountain_start_disabled` | Its service is switched off. | Sein Dienst ist deaktiviert. |
+| `sys_mountain_job_running` | Waiting for Windows (administrator rights) ... | Warte auf Windows (Administratorrechte) ... |
+| `sys_mountain_cancelled` | Cancelled: Windows did not get administrator rights. Nothing was changed. | Abgebrochen: Windows hat keine Administratorrechte bekommen. Nichts wurde geändert. |
+| `sys_mountain_stopped` | Mountain's Base Camp is stopped and no longer starts with Windows. | Mountain Base Camp ist beendet und startet nicht mehr mit Windows. |
+| `sys_mountain_restored` | Mountain's Base Camp is back: its service runs and starts with Windows again. | Mountain Base Camp ist wieder da: Sein Dienst läuft und startet wieder mit Windows. |
+| `sys_mountain_stop_failed` | Mountain's Base Camp could not be stopped completely: {err} | Mountain Base Camp ließ sich nicht vollständig beenden: {err} |
+| `sys_mountain_restore_failed` | Mountain's Base Camp could not be switched back on: {err} | Mountain Base Camp ließ sich nicht wieder einschalten: {err} |
+| `sys_mountain_err_left` | some of its programs are still running | einige seiner Programme laufen noch |
+| `sys_mountain_err_timeout` | Windows did not finish in time | Windows wurde nicht rechtzeitig fertig |
+| `sys_mountain_err_no_service` | its service is not installed | sein Dienst ist nicht installiert |
+| `sys_mountain_err_demo` | Not in the demo. | Nicht in der Demo. |
+| `sys_later_title` | Not available yet on Windows | Unter Windows noch nicht verfügbar |
+| `sys_later_help` | These functions need parts of Alpenglow that come with a later version for Windows. Until then they are off. | Diese Funktionen brauchen Teile von Alpenglow, die mit einer späteren Version für Windows kommen. Bis dahin sind sie aus. |
+| `feat_later` | Not available yet on Windows. | Unter Windows noch nicht verfügbar. |
+| `settings_update_hint_windows_installer` | Download the new setup from the release page and run it. | Lade das neue Setup von der Release-Seite herunter und starte es. |
+| `settings_update_hint_windows_portable` | Download the new zip from the release page, close Alpenglow and replace this folder with the one in the zip. | Lade die neue ZIP-Datei von der Release-Seite herunter, beende Alpenglow und ersetze diesen Ordner durch den aus der ZIP-Datei. |
+| `settings_update_open_page` | Open release page | Release-Seite öffnen |
+| `settings_update_setup_started` | The setup is running: Alpenglow closes and starts again in a moment. | Das Setup läuft: Alpenglow wird beendet und startet gleich wieder. |

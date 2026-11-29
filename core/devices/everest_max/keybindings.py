@@ -36,6 +36,8 @@ import os
 import sys
 
 from core.devices.everest_max import layout, protocol as P
+from core.platform.launcher import EXPLORER_COMMAND, TASK_MANAGER
+from core.platform.session import LOCK_COMMAND
 
 FILE_NAME = "everest_max_keybindings.json"
 VERSION = 1
@@ -91,13 +93,12 @@ OWN_TYPES = ("shell", "keypress", "text")
 
 # The OS commands without a code, done the Linux way: the first system
 # monitor that is installed, the file manager on the home folder, the
-# session's lock screen.
-TASK_MANAGER = ("for p in plasma-systemmonitor gnome-system-monitor ksysguard "
-                "xfce4-taskmanager mate-system-monitor lxtask; do "
-                "command -v \"$p\" >/dev/null && exec \"$p\"; done")
+# session's lock screen (on Windows, launcher.run_shell locks with
+# LockWorkStation when it gets LOCK_COMMAND, opens Task Manager and Explorer
+# for the other two; the commands are defined in core/platform/launcher.py).
 OS_ACTIONS = {"taskmgr": ("shell", TASK_MANAGER),
-              "explorer": ("shell", "xdg-open ~"),
-              "lock": ("shell", "loginctl lock-session")}
+              "explorer": ("shell", EXPLORER_COMMAND),
+              "lock": ("shell", LOCK_COMMAND)}
 
 
 class NoFreeFKey(ValueError):

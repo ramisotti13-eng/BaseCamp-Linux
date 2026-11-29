@@ -1,6 +1,9 @@
 // Settings > System: every outside program the app uses (green or red, what it is for, what of the
 // user's setup uses it), the install button or the command to copy, the ydotoold service, the udev
-// rule and "reset hints". Only at the PC (system.* is pc_only).
+// rule and "reset hints". Only at the PC (system.* is pc_only). On Windows (no programs, no udev rule)
+// instead: the device library, WebView2, Mountain's service and the functions that come later.
+// Mountain's Base Camp can be stopped there (and given back) after a question; Windows then asks for
+// administrator rights (core/platform/mountain_win.py).
 import bc from "../bridge.js";
 import { t } from "../i18n.js";
 import { h, append, clear, toast, makeScope, confirmDialog } from "../ui.js";
@@ -84,6 +87,79 @@ function udevPanel(r, busy) {
       btn)));
 }
 
+/** Windows: stop Mountain's Base Camp (service, processes, service to manual start) after a question. */
+async function stopMountain() {
+  const yes = await confirmDialog({
+    title: t("sys_mountain_stop_title"), message: t("sys_mountain_stop_confirm"),
+    details: [t("sys_mountain_stop_d_service"), t("sys_mountain_stop_d_procs"), t("sys_mountain_d_admin"),
+      t("sys_mountain_stop_d_undo")],
+    okLabel: t("sys_mountain_stop_ok") });
+  if (yes) sys.mountainStop();
+}
+
+/** Windows: Mountain's service back to automatic start, and started. */
+async function restoreMountain() {
+  const yes = await confirmDialog({
+    title: t("sys_mountain_restore_title"), message: t("sys_mountain_restore_confirm"),
+    details: [t("sys_mountain_d_admin")], okLabel: t("sys_mountain_restore_ok") });
+  if (yes) sys.mountainRestore();
+}
+
+const START_TYPES = ["automatic", "manual", "disabled"];
+
+/** The row of Mountain's Base Camp: what runs, how its service starts, Stop / Give back. */
+function mountainHelp(m, busy) {
+  const run = m.running || [];
+  const svc = m.service || {};
+  const buttons = [
+    m.can_stop ? h("button", { class: "btn primary", type: "button", disabled: busy, onclick: stopMountain }, t("sys_mountain_stop")) : null,
+    m.can_restore ? h("button", { class: "btn", type: "button", disabled: busy, onclick: restoreMountain }, t("sys_mountain_restore")) : null,
+  ].filter(Boolean);
+  return [
+    run.length ? h("div", { class: "help warn" }, t("sys_win_mountain")) : null,
+    svc.installed && START_TYPES.includes(svc.start_type) ? h("div", { class: "help" }, t("sys_mountain_start_" + svc.start_type)) : null,
+    buttons.length ? h("div", { class: "actions", style: "margin-top:10px;flex-wrap:wrap" }, buttons) : null,
+  ];
+}
+
+/** Windows: the device library, WebView2, Mountain's service and the functions that come later. */
+function systemPanel(r, busy) {
+  const row = (id, name, ok, state, help) => h("div", { class: "sysrow", "data-tool": id },
+    h("span", { class: "dot " + (ok ? "ok" : "bad"), "aria-hidden": "true" }),
+    h("div", { class: "sysmain" },
+      h("div", { class: "sysname" }, h("b", null, name), h("span", { class: "sysstate" + (ok ? "" : " bad") }, state)),
+      help));
+  const rows = [];
+  if (r.hid) {
+    rows.push(row("hid", t("sys_hid_name"), r.hid.ok, t(r.hid.ok ? "sys_ok" : "sys_missing"),
+      h("div", { class: "help" + (r.hid.ok ? "" : " warn") }, t(r.hid.ok ? "sys_hid_help" : "sys_win_hid"))));
+  }
+  if (r.webview2) {
+    const v = r.webview2.version;
+    rows.push(row("webview2", "WebView2", !!v, v ? t("sys_webview2_version", { ver: v }) : t("sys_missing"), null));
+  }
+  if (r.winpkgs) {
+    for (const m of r.winpkgs.missing || []) {
+      rows.push(row("winpkgs-" + m.id, t("sys_winpkgs_" + m.id), false, t("sys_missing"),
+        h("div", { class: "help warn" }, t("sys_winpkgs_help", { names: m.packages.join(" ") }))));
+    }
+  }
+  if (r.mountain) {
+    const run = r.mountain.running || [];
+    rows.push(row("mountain", "Mountain Base Camp", !run.length,
+      run.length ? t("sys_mountain_running", { names: run.join(", ") }) : t("sys_mountain_off"),
+      mountainHelp(r.mountain, busy)));
+  }
+  const later = r.later || [];
+  return [
+    rows.length ? withId("sys-pc", panel(t("sys_pc_title"), h("div", { class: "syslistrows" }, rows))) : null,
+    later.length ? withId("sys-later", panel(t("sys_later_title"),
+      h("p", { class: "help", style: "margin-top:12px" }, t("sys_later_help")),
+      h("div", { class: "help" }, list(later)),
+      r.later_used && r.later_used.length ? h("div", { class: "help warn" }, t("sys_used_by", { list: list(r.later_used) })) : null)) : null,
+  ];
+}
+
 export async function mount(el) {
   scope = makeScope();
   const fr = frame(el, "system", false);
@@ -96,20 +172,23 @@ export async function mount(el) {
     const busy = sys.jobRunning();
     const d = r.distro || {};
     const notes = [];
-    if (d.immutable) notes.push(t("sys_err_immutable"));
+    if (!(r.tools || []).length) { /* no programs to install on this system (Windows) */ }
+    else if (d.immutable) notes.push(t("sys_err_immutable"));
     else if (!r.pkexec) notes.push(t("sys_no_pkexec"));
     else if (!d.family) notes.push(t("sys_unknown_distro"));
     append(host, [
       h("div", { class: "status", role: "status" },
-        h("span", { class: "chip" }, t("sys_distro", { name: d.name || d.id || "?" }) + " · " + (r.session === "wayland" ? "Wayland" : "X11")),
-        busy ? h("span", { class: "chip warn" }, t("sys_job_running")) : null),
+        h("span", { class: "chip" }, t("sys_distro", { name: d.name || d.id || "?" })
+          + (r.session ? " · " + (r.session === "wayland" ? "Wayland" : "X11") : "")),
+        busy ? h("span", { class: "chip warn" }, t(sys.isMountainJob(r.job) ? "sys_mountain_job_running" : "sys_job_running")) : null),
       withId("sys-tools", panel(t("sys_title"),
         h("p", { class: "help", style: "margin-top:12px" }, t("sys_help")),
         notes.map((n) => h("p", { class: "help warn" }, n)),
         h("div", { class: "syslistrows" }, (r.tools || []).map((row) => toolRow(row, busy)),
           (r.services || []).map(serviceRow)))),
+      systemPanel(r, busy),
       daemonPanel(r, busy),
-      udevPanel(r, busy),
+      r.udev ? udevPanel(r, busy) : null,
       withId("sys-reset", panel(t("sys_reset_title"),
         h("p", { class: "help", style: "margin-top:12px" }, t("sys_reset_help")),
         h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: async () => {

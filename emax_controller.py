@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Controller for Mountain Everest Max display (time, CPU, numpad icons & buttons)."""
 import usb.core
-import usb.util
 import datetime
-import signal
 import sys
 import os
 import time
@@ -11,7 +9,11 @@ import json
 import subprocess
 import threading
 import psutil
-import pwd as _pwd
+import core.hw as hw
+from core.platform import paths as _paths
+from core.platform.procstop import install_stop_handler as _install_stop_handler
+from core.platform.timers import boot_clock as _boot_clock, watchdog as _watchdog
+from core.platform.user import real_home as _real_home_of, user_ids as _user_ids
 from shared.image_utils import image_to_rgb565
 from shared.volume import (system_volume as _system_volume,
                            start_watch as _start_volume_watch)
@@ -29,8 +31,8 @@ from core.devices.everest_max.protocol import (   # noqa: F401  (module API)
     MAIN_DISPLAY_MODES, ZONE_LEDS, make_packet, icon_id,
 )
 
-_real_home = _pwd.getpwnam(os.environ["SUDO_USER"]).pw_dir if os.environ.get("SUDO_USER") else os.path.expanduser("~")
-CONFIG_DIR  = os.path.join(_real_home, ".config", "mountain-time-sync")
+_real_home = _real_home_of()
+CONFIG_DIR  = _paths.config_dir(_real_home)
 STYLE_FILE  = os.path.join(CONFIG_DIR, "style")
 BUTTON_FILE = os.path.join(CONFIG_DIR, "buttons.json")
 
@@ -43,10 +45,10 @@ _detached = False   # this run took interface 3 away from usbhid
 
 def _claim(dev):
     global _detached
-    if dev.is_kernel_driver_active(INTERFACE):
+    if hw.KERNEL_DRIVER_STEPS and dev.is_kernel_driver_active(INTERFACE):
         dev.detach_kernel_driver(INTERFACE)
         _detached = True
-    usb.util.claim_interface(dev, INTERFACE)
+    hw.claim(dev, INTERFACE)
 
 def _release(dev, expect_gone=False):
     """Hand interface 3 back. `expect_gone` for a handle already known dead.
@@ -56,7 +58,7 @@ def _release(dev, expect_gone=False):
     and saying so would be a warning on every suspend.
     """
     try:
-        usb.util.release_interface(dev, INTERFACE)
+        hw.release(dev, INTERFACE)
     except Exception as e:
         # A keyboard that has gone away mid-run cannot be released, and that
         # must not skip the reattach below or escape the caller's `finally`:
@@ -69,9 +71,11 @@ def _release(dev, expect_gone=False):
     # was killed before it could release leaves the interface with no driver
     # at all, and the next run then sees nothing to reattach and would leave
     # it that way for good. Reporting a failure matters more than the attempt:
-    # silence here is what let that state survive unnoticed.
-    if getattr(dev, "_no_reattach", False):
-        usb.util.dispose_resources(dev)
+    # silence here is what let that state survive unnoticed. Where the system's
+    # HID driver never lets go of the interface (Windows), there is nothing to
+    # hand back.
+    if not hw.KERNEL_DRIVER_STEPS or getattr(dev, "_no_reattach", False):
+        hw.dispose(dev)
         return
     failed = None
     try:
@@ -88,7 +92,7 @@ def _release(dev, expect_gone=False):
         # missed for as long as it did.
         print(f"kernel driver not reattached on interface {INTERFACE}: {failed}",
               file=sys.stderr, flush=True)
-    usb.util.dispose_resources(dev)
+    hw.dispose(dev)
 
 
 def _driver_back(dev):
@@ -96,23 +100,13 @@ def _driver_back(dev):
     try:
         return bool(dev.is_kernel_driver_active(INTERFACE))
     except Exception:
-        # The handle is dead, which is the re-enumeration case: ask sysfs,
-        # which is about the device rather than about this handle.
-        try:
-            for entry in os.listdir("/sys/bus/usb/devices"):
-                path = f"/sys/bus/usb/devices/{entry}:1.{INTERFACE}/driver"
-                if entry.count(":") == 0 and os.path.islink(path):
-                    vid = open(f"/sys/bus/usb/devices/{entry}/idVendor").read()
-                    pid = open(f"/sys/bus/usb/devices/{entry}/idProduct").read()
-                    if vid.strip() == f"{VID:04x}" and pid.strip() == f"{PID:04x}":
-                        return True
-        except OSError:
-            pass
-        return False
+        # The handle is dead, which is the re-enumeration case: ask the
+        # system, which knows about the device rather than about this handle.
+        return hw.driver_bound(VID, PID, INTERFACE)
 
 def _get_claimed_device():
     """Find keyboard, claim Interface 3 with retries. Returns dev or exits."""
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr); sys.exit(1)
     # Re-find on every try: a handle found while the board is mid
@@ -125,10 +119,10 @@ def _get_claimed_device():
                 print(f"claimed on try {i + 1}", file=sys.stderr, flush=True)
             return dev
         except usb.core.USBError:
-            usb.util.dispose_resources(dev)
+            hw.dispose(dev)
             time.sleep(0.5)
             try:
-                dev = usb.core.find(idVendor=VID, idProduct=PID) or dev
+                dev = hw.find_usb(VID, PID) or dev
             except usb.core.USBError:
                 pass  # still settling, as in _reclaim; next try uses the old one
     # A try that detached usbhid from interface 3 before its claim failed
@@ -153,7 +147,7 @@ def _reclaim(dev):
         pass
     for _ in range(20):
         try:
-            if usb.core.find(idVendor=VID, idProduct=PID) is not None:
+            if hw.find_usb(VID, PID) is not None:
                 break
         except usb.core.USBError:
             pass  # still settling
@@ -476,7 +470,7 @@ def read_buttons():
 # ── High-level entry points ─────────────────────────────────────────────────
 
 def send_time(style=STYLE_ANALOG):
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -507,7 +501,7 @@ def set_main_display_mode(mode, style=STYLE_ANALOG):
     read. Without an answer: the fixed packet with menu byte (b10) set to the
     mode value from MAIN_DISPLAY_MODES. stderr says which.
     """
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -573,7 +567,7 @@ def set_main_display_mode(mode, style=STYLE_ANALOG):
 
 def set_rgb(effect, speed=50, brightness=100, color1=(255, 0, 0), color2=(0, 0, 255), direction=0):
     """Set keyboard RGB lighting effect via 0x14 0x2c command."""
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -646,7 +640,7 @@ def set_custom_rgb(zone_colors, side_color=(0, 0, 0), brightness=100):
     # LED color array: 8 packets × 19 slots = 152 entries
     leds = P.zone_leds(zone_colors)
 
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -877,7 +871,7 @@ def read_versions():
 
 def reset_dial_image():
     """Reset the dial image to the factory Mountain logo (protocol §3.4)."""
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -899,7 +893,7 @@ def factory_reset():
     Waits for the keyboard's echo of the packet; other packets (key reports)
     that arrive meanwhile are skipped. Exits 1 without an echo.
     """
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -927,7 +921,7 @@ def factory_reset():
 def upload_main_display(image_path, frame=0, activate=False):
     """Upload a custom image (PNG/JPG/GIF) to the main 240×204 OLED display."""
     img_bytes = image_to_rgb565(image_path, size=(MAIN_DISPLAY_W, MAIN_DISPLAY_H), frame=frame)
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -942,7 +936,7 @@ def upload_main_display(image_path, frame=0, activate=False):
 def upload_icon(button_idx, image_path, frame=0):
     """Upload a custom image (PNG/JPG/GIF frame) to a numpad button display."""
     img_bytes = image_to_rgb565(image_path, frame=frame)
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -954,7 +948,7 @@ def upload_icon(button_idx, image_path, frame=0):
         _release(dev)
 
 def set_icon_once(button_idx, variant, action=None, action_type=0x04):
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -1016,13 +1010,13 @@ def _launch(btype, action):
     """
     from shared.macros import clean_child_env, user_scope_prefix
     sudo_user = os.environ.get("SUDO_USER")
-    if sudo_user:
-        uid = _pwd.getpwnam(sudo_user).pw_uid
+    uid, home = _user_ids(sudo_user) if sudo_user else (None, None)
+    if uid is not None:
         runtime = f"/run/user/{uid}"
         env = {
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
             "XDG_RUNTIME_DIR": runtime,
-            "HOME": _pwd.getpwnam(sudo_user).pw_dir,
+            "HOME": home,
             "USER": sudo_user,
             "LOGNAME": sudo_user,
             "PATH": clean_child_env().get("PATH", "/usr/bin:/bin"),
@@ -1032,8 +1026,7 @@ def _launch(btype, action):
             env["XDG_SESSION_TYPE"] = "wayland"
         else:
             env["DISPLAY"] = os.environ.get("DISPLAY", ":0")
-            env["XAUTHORITY"] = os.path.join(
-                _pwd.getpwnam(sudo_user).pw_dir, ".Xauthority")
+            env["XAUTHORITY"] = os.path.join(home, ".Xauthority")
         if btype in ("url", "folder"):
             subprocess.Popen(["sudo", "-u", sudo_user, "-E", "xdg-open", action], env=env)
         else:
@@ -1183,10 +1176,10 @@ def stream_loop(inbox):
     sender = _ledstream.StreamSender(lambda pkt: dev.write(EP_OUT, pkt),
                                      lambda ms: _read(dev, timeout=ms))
     fails = 0
-    asleep = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+    asleep = _boot_clock() - time.monotonic()
     try:
         while not (inbox.closed and not inbox.pending()):
-            asleep_now = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+            asleep_now = _boot_clock() - time.monotonic()
             if asleep_now - asleep > 5:
                 dev = _reclaim(dev)
                 sender.reset()
@@ -1220,7 +1213,7 @@ def controller_loop(style=STYLE_ANALOG, inbox=None):
 
     With `inbox` (a ledstream.FrameInbox on stdin) live LED frames are sent
     between the cycles instead of sleeping."""
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = hw.find_usb(VID, PID)
     if dev is None:
         print("Keyboard not found!", file=sys.stderr)
         sys.exit(1)
@@ -1266,8 +1259,8 @@ def controller_loop(style=STYLE_ANALOG, inbox=None):
         # Smoothed metric values (EMA, alpha=0.2)
         _smooth = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0}
         _usb_fail = 0
-        # BOOTTIME counts time spent suspended, MONOTONIC does not.
-        _asleep = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+        # The boot clock counts time spent suspended, MONOTONIC does not.
+        _asleep = _boot_clock() - time.monotonic()
 
         def _run_action(btype, action):
             """Execute one button action by type. Issue #17 lets several run in
@@ -1335,7 +1328,7 @@ def controller_loop(style=STYLE_ANALOG, inbox=None):
             now = time.monotonic()
 
             # A jump means the machine was suspended, which reset the port.
-            _asleep_now = time.clock_gettime(time.CLOCK_BOOTTIME) - now
+            _asleep_now = _boot_clock() - now
             if _asleep_now - _asleep > 5:
                 dev = _reclaim(dev)
                 last_time_sync = 0  # the clock stood still while asleep
@@ -1475,17 +1468,18 @@ def controller_loop(style=STYLE_ANALOG, inbox=None):
 _stopping = False
 
 
-def _exit_on_term(_sig, _frame):
+def _exit_on_term(*_args):
     """Leave through the normal exit path when the GUI stops us.
 
-    Every caller that stops a controller uses Popen.terminate(), which is
-    SIGTERM, and the default handling for that ends the process where it
-    stands: no `finally`, so the claimed interface is never released and
-    usbhid never gets it back. Turning it into KeyboardInterrupt makes a stop
-    from the application take exactly the path Ctrl-C already took.
+    Every caller that stops a controller uses procstop.request_stop(), which
+    is SIGTERM on Linux (the stop event on Windows), and the default handling
+    for SIGTERM ends the process where it stands: no `finally`, so the
+    claimed interface is never released and usbhid never gets it back.
+    Turning it into KeyboardInterrupt makes a stop from the application take
+    exactly the path Ctrl-C already took.
 
     Only the first one raises. The application stops a monitor in one place
-    and clears strays with pkill in another, so two can arrive close
+    and clears strays (pkill) in another, so two can arrive close
     together, and the second landing inside the release would interrupt the
     very cleanup this exists to run.
     """
@@ -1498,8 +1492,7 @@ def _exit_on_term(_sig, _frame):
     # raises, so a second one cannot break into the release; this is what
     # ends the process if the release itself does not come back.
     try:
-        signal.signal(signal.SIGALRM, signal.SIG_DFL)
-        signal.alarm(5)
+        _watchdog(5)
     except Exception:
         pass
     raise KeyboardInterrupt
@@ -1514,7 +1507,7 @@ def main():
     stop during an upload or an icon write ended with a traceback and a
     non-zero exit, which the screen reads as the upload having failed.
     """
-    signal.signal(signal.SIGTERM, _exit_on_term)
+    _install_stop_handler(_exit_on_term)
     try:
         _run(sys.argv[1:])
     except KeyboardInterrupt:

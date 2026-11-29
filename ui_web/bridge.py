@@ -227,17 +227,13 @@ class EventForwarder:
 
 
 def default_opener():
-    """How a link reaches the system browser. On Linux xdg-open with the
-    bundle's environment taken back (core.platform.launcher.open_target):
-    Python's webbrowser hands the AppImage's LD_LIBRARY_PATH to kde-open,
-    which then loads the bundled Qt instead of the system's and dies (#49),
-    so most links did nothing. Elsewhere webbrowser.open."""
-    import sys
-    if sys.platform.startswith("linux"):
-        from core.platform.launcher import open_target
-        return open_target
-    import webbrowser
-    return webbrowser.open
+    """How a link reaches the system browser: core.platform.launcher.open_target
+    (xdg-open with the bundle's environment taken back on Linux: Python's
+    webbrowser hands the AppImage's LD_LIBRARY_PATH to kde-open, which then
+    loads the bundled Qt instead of the system's and dies (#49); the
+    system's handler on Windows)."""
+    from core.platform.launcher import open_target
+    return open_target
 
 
 def default_allowed_dirs():

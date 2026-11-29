@@ -167,8 +167,6 @@ The Windows version (Windows 10 and 11, 64 bit) is the same app, called **Alpeng
 
 No driver is needed: the devices use the drivers Windows has. The window needs the Microsoft Edge WebView2 runtime, which Windows 10 and 11 already have. Updates come from the app itself, as on Linux. The settings are in `%APPDATA%\mountain-time-sync`. There is also a portable zip (`Alpenglow-<version>-portable.zip`): unpack it anywhere and start `Alpenglow.exe`; it only tells you about a new version.
 
-The Windows build is made from the branch [`windows`](../../tree/windows); `main` is the Linux version of the same release.
-
 ### Build the AppImage yourself
 
 The AppImage can be built from the source in a container with Docker or

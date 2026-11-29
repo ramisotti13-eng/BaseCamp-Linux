@@ -14,15 +14,21 @@ things are used:
 
 - MPRIS over D-Bus, aimed at the player `org.mpris.MediaPlayer2.spotify` only,
   never at another player. `gdbus call` does the calls; when gdbus is missing
-  or fails, `playerctl -p spotify` is tried.
+  or fails, `playerctl -p spotify` is tried. On Windows the system's media
+  session instead (core/platform/media.sessions()), aimed at Spotify's
+  session only, never at another player's.
 - The volume of Spotify's own audio stream (the sink input whose
   application.name or application.process.binary is spotify), through
-  `pactl`. The system volume stays as it is.
+  `pactl`; on Windows Spotify's audio session (Spotify.exe) through the
+  system's mixer API, core/platform/audio.mixer(). The system volume stays
+  as it is.
 
 play_uri takes `spotify:<type>:<id>` or an https://open.spotify.com/<type>/<id>
 link and turns both into the URI. Anything else is refused, so only a checked
 URI reaches D-Bus or xdg-open. When Spotify is not running, xdg-open starts it
-with the URI (Spotify registers the handler).
+with the URI (Spotify registers the handler). On Windows the URI always goes
+through launcher.open_target (the media session cannot open one; Spotify
+registers the spotify: scheme there too).
 
 run() blocks for up to a few seconds (every command has a timeout), so the
 caller runs it on a thread of its own. A problem raises SpotifyError with a
@@ -207,8 +213,22 @@ def parse_sink_inputs(text):
 
 
 def is_spotify_stream(stream):
+    """A sink input (Linux) or an app's audio session (Windows, where the
+    binary is the image path of Spotify.exe) that is Spotify's."""
     binary = (stream.get("binary") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if binary.endswith(".exe"):
+        binary = binary[:-4]
     return (stream.get("name") or "").strip().lower() == "spotify" or binary == "spotify"
+
+
+def next_level(cur, level=None, delta=0):
+    """The new volume (0-100) of a stream at `cur`: `level`, or a step of
+    `delta`. A step up never lowers a stream that is above 100 already."""
+    if level is not None:
+        return level
+    if delta > 0:
+        return cur if cur >= 100 else min(100, cur + delta)
+    return max(0, cur + delta)
 
 
 # ── Running commands ───────────────────────────────────────────────
@@ -228,10 +248,42 @@ def default_runner(argv, timeout=TIMEOUT_S):
 
 
 class Spotify:
-    """The ops, on a runner: run(argv, timeout) -> (returncode, stdout) | None."""
+    """The ops, on a runner: run(argv, timeout) -> (returncode, stdout) | None.
+    The volume ops use the system's mixer API where there is one (Windows:
+    core/platform/audio.mixer(), Spotify's own audio session); `mixer` is a
+    test's stand-in for it. The player ops use the system's media sessions
+    where there are (Windows: core/platform/media.sessions()); `media` is a
+    test's stand-in for them and `opener` for launcher.open_target."""
 
-    def __init__(self, run=None):
+    def __init__(self, run=None, mixer=None, media=None, opener=None):
         self._run = run or default_runner
+        self._mixer = mixer
+        self._media = media
+        self._opener = opener
+
+    def _sessions(self):
+        """The system's media sessions (Windows), or None for MPRIS. A
+        runner of a test always takes the commands."""
+        if self._media is not None:
+            return self._media
+        if self._run is not default_runner:
+            return None
+        from core.platform import media
+        return media.sessions()
+
+    def _open(self, uri):
+        if self._opener is not None:
+            self._opener(uri)
+            return
+        from core.platform import launcher
+        launcher.open_target(uri)
+
+    def _session_info(self, sessions, cover=True):
+        try:
+            return sessions.info(spotify=True, cover=cover)
+        except Exception:
+            log.debug("reading Spotify's media session failed", exc_info=True)
+            return None
 
     # ── gdbus, then playerctl ────────────────────────────────────────
 
@@ -247,12 +299,34 @@ class Spotify:
         return r is not None and r[0] == 0
 
     def running(self):
+        sessions = self._sessions()
+        if sessions is not None:
+            try:
+                return bool(sessions.has(spotify=True))
+            except Exception:
+                return False
         r = self._gdbus("org.freedesktop.DBus.NameHasOwner", [BUS_NAME],
                         "/org/freedesktop/DBus", "org.freedesktop.DBus")
         if r is not None:
             return self._ok(r) and "true" in r[1]
         r = self._run(["playerctl", "-l"], TIMEOUT_S)
         return self._ok(r) and any(line.split(".")[0] == "spotify" for line in r[1].splitlines())
+
+    def _transport(self, op):
+        """play_pause, next or previous on Spotify only."""
+        sessions = self._sessions()
+        if sessions is None:
+            self._control(*_TRANSPORT[op])
+            return
+        try:
+            took = sessions.control(op, spotify=True)
+        except Exception as e:
+            log.info("pressing %s on Spotify failed: %s", op, e)
+            raise SpotifyError("the media session does not answer") from None
+        if took is None:
+            raise SpotifyError("Spotify is not running")
+        if not took:
+            raise SpotifyError("Spotify did not take the command")
 
     def _control(self, method, word):
         g = self._gdbus(PLAYER_IFACE + "." + method)
@@ -269,6 +343,9 @@ class Spotify:
 
     def play_uri(self, uri):
         uri = normalize_uri(uri)
+        if self._sessions() is not None:
+            self._open(uri)                # running or not: the app takes the scheme
+            return
         if self.running():
             g = self._gdbus(PLAYER_IFACE + ".OpenUri", ["'%s'" % uri])
             if self._ok(g) or self._ok(self._playerctl("open", uri)):
@@ -297,18 +374,40 @@ class Spotify:
         if not self._ok(r):
             raise SpotifyError("the volume could not be changed")
 
+    def _native(self):
+        """The system's mixer API (Windows), or None for pactl. A runner of a
+        test always takes the commands."""
+        if self._mixer is not None:
+            return self._mixer
+        if self._run is not default_runner:
+            return None
+        from core.platform import audio
+        return audio.mixer()
+
+    def _change_native(self, mixer, volume=None, toggle_mute=False):
+        try:
+            found = mixer.change_streams(is_spotify_stream, volume=volume, toggle_mute=toggle_mute)
+        except Exception as e:
+            log.info("changing the Spotify volume failed: %s", e)
+            raise SpotifyError("the sound system does not answer") from None
+        if not found:
+            raise SpotifyError("Spotify plays nothing")
+
     def set_volume(self, level=None, delta=0):
+        mixer = self._native()
+        if mixer is not None:
+            self._change_native(mixer, volume=lambda cur: next_level(cur, level, delta))
+            return
         for s in self.streams():
             cur = s["volume"] if s["volume"] is not None else 100
-            if level is not None:
-                new = level
-            elif delta > 0:
-                new = cur if cur >= 100 else min(100, cur + delta)
-            else:
-                new = max(0, cur + delta)
+            new = next_level(cur, level, delta)
             self._pactl("set-sink-input-volume", str(s["id"]), "%d%%" % new)
 
     def toggle_mute(self):
+        mixer = self._native()
+        if mixer is not None:
+            self._change_native(mixer, toggle_mute=True)
+            return
         for s in self.streams():
             self._pactl("set-sink-input-mute", str(s["id"]), "toggle")
 
@@ -316,6 +415,13 @@ class Spotify:
         """{title, artist, status, art_url} of the player, or None when Spotify
         is not running (or nothing can ask). gdbus first; playerctl only when
         gdbus is not installed."""
+        sessions = self._sessions()
+        if sessions is not None:
+            info = self._session_info(sessions)
+            if info is None:
+                return None
+            return {"title": info.get("title", ""), "artist": info.get("artist", ""),
+                    "status": info.get("status", ""), "art_url": info.get("art_url", "")}
         r = self._run(["gdbus", "call", "--session", "--dest", BUS_NAME, "--object-path", OBJECT_PATH,
                        "--timeout", "2", "--method", "org.freedesktop.DBus.Properties.GetAll",
                        PLAYER_IFACE], TIMEOUT_S)
@@ -334,6 +440,13 @@ class Spotify:
     def read_progress(self):
         """Percent of the playing track that was played, or None (Spotify not
         running, no gdbus, or no position)."""
+        sessions = self._sessions()
+        if sessions is not None:
+            info = self._session_info(sessions, cover=False)
+            pos, length = (info or {}).get("position"), (info or {}).get("length")
+            if pos is None or not length:
+                return None
+            return max(0, min(100, int(round(pos * 100.0 / length))))
         r = self._run(["gdbus", "call", "--session", "--dest", BUS_NAME, "--object-path", OBJECT_PATH,
                        "--timeout", "2", "--method", "org.freedesktop.DBus.Properties.GetAll",
                        PLAYER_IFACE], TIMEOUT_S)
@@ -343,7 +456,7 @@ class Spotify:
         spec = parse(value)
         op = spec["op"]
         if op in _TRANSPORT:
-            self._control(*_TRANSPORT[op])
+            self._transport(op)
         elif op == "play_uri":
             self.play_uri(spec["uri"])
         elif op == "volume_up":
@@ -377,7 +490,8 @@ class SpotifyKeys(Service):
     """What a song_info key shows: title, artist, status and the cover.
 
     The interfaces tell it whether they show such a key (set_shown). Only
-    then, and while the feature "spotify" is on (core/features.py), it reads MPRIS, once a second, on a worker thread, and publishes
+    then, and while the feature "spotify" is on (core/features.py), it reads MPRIS (Windows: the
+    media session), once a second, on a worker thread, and publishes
     `spotifykeys.changed` when something differs from the last read. The
     cover comes from core/dashboard/media.py (the checked fetch), once per
     address.

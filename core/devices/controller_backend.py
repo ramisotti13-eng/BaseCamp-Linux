@@ -45,7 +45,8 @@ def controller_command(device_id, *args):
     way gui.App._cmd_for_device builds it."""
     binary, script = CONTROLLERS[device_id]
     if getattr(sys, "frozen", False):
-        return [os.path.join(os.path.dirname(sys.executable), binary)] + list(args)
+        from core.runtime import helper_program
+        return [helper_program(binary, os.path.dirname(sys.executable))] + list(args)
     return [sys.executable, os.path.join(_REPO, script)] + list(args)
 
 
@@ -197,8 +198,10 @@ class ControllerBackend:
     def _run(self, args, timeout):
         try:
             cmd = self.command_for(args)
+            from core.platform.launcher import popen_flags
             runner = self._runner or subprocess.run
-            r = runner(cmd, capture_output=True, text=True, timeout=timeout)
+            r = runner(cmd, capture_output=True, text=True, timeout=timeout,
+                       **popen_flags())
             return Result(args, r.returncode, r.stdout or "", r.stderr or "", None)
         except Exception as e:
             log.info("%s controller %s failed: %s", self.device_id, args[:1], e)
