@@ -3,9 +3,10 @@
 One key action type, `status`, with six kinds:
 
   mic_mute, speaker_mute   the default source and sink of PipeWire (`wpctl`),
-                           else PulseAudio (`pactl`)
+                           else PulseAudio (`pactl`); on Windows the default
+                           capture and render endpoint (core/platform/audio.mixer())
   caps_lock, num_lock      the keyboard LEDs, /sys/class/leds/*::capslock and
-                           *::numlock; a press sends the key
+                           *::numlock (GetKeyState on Windows); a press sends the key
   obs_record, obs_stream   the OBS connection (core/obs.py)
 
 The state of a kind is "on" (muted, recording, streaming, the lock is active),
@@ -28,6 +29,7 @@ import os
 import subprocess
 import threading
 
+from core.platform import audio
 from core.platform.audio import parse_pactl_mute
 from core.service import Service
 
@@ -49,6 +51,8 @@ _AUDIO = {
     "mic_mute": ("@DEFAULT_AUDIO_SOURCE@", "get-source-mute", "set-source-mute", "@DEFAULT_SOURCE@"),
     "speaker_mute": ("@DEFAULT_AUDIO_SINK@", "get-sink-mute", "set-sink-mute", "@DEFAULT_SINK@"),
 }
+# The device of the system's mixer API (core/platform/audio.mixer()).
+_DEVICE = {"mic_mute": "mic", "speaker_mute": "speaker"}
 
 
 # ── Values ─────────────────────────────────────────────────────────
@@ -103,10 +107,17 @@ def _call(cmd):
     return done.returncode == 0
 
 
-def read_audio(kind, run=_run):
-    """True when the default microphone or speaker is muted, None if neither
-    wpctl nor pactl can say (the pactl line is read only when it is English,
-    as the volume code does)."""
+def read_audio(kind, run=None):
+    """True when the default microphone or speaker is muted, None if it
+    cannot be read. With the system's mixer API (Windows, audio.mixer()) it
+    asks that; else wpctl, then pactl (the pactl line is read only when it
+    is English, as the volume code does). A given `run` (a test's stand-in
+    for the commands) always takes the commands."""
+    if run is None:
+        native = audio.mixer()
+        if native is not None:
+            return native.muted(_DEVICE[kind])
+        run = _run
     wp, pa_get, _pa_set, pa_target = _AUDIO[kind]
     muted = parse_wpctl_mute(run(["wpctl", "get-volume", wp]))
     if muted is not None:
@@ -114,8 +125,15 @@ def read_audio(kind, run=_run):
     return parse_pactl_mute(run(["pactl", pa_get, pa_target]))
 
 
-def toggle_audio(kind, call=_call):
-    """Toggle the mute with wpctl, else pactl. True when one of them worked."""
+def toggle_audio(kind, call=None):
+    """Toggle the mute through the system's mixer API (Windows), else with
+    wpctl, else pactl. True when one of them worked. A given `call` (a
+    test's stand-in) always takes the commands."""
+    if call is None:
+        native = audio.mixer()
+        if native is not None:
+            return bool(native.toggle_mute(_DEVICE[kind]))
+        call = _call
     wp, _pa_get, pa_set, pa_target = _AUDIO[kind]
     if call(["wpctl", "set-mute", wp, "toggle"]):
         return True
@@ -150,9 +168,10 @@ class StatusKeys(Service):
 
     def __init__(self, app, run=None, call=None, led_root=None, spawn=None, keypress=None):
         super().__init__(app)
-        self._run = run or _run
-        self._call = call or _call
+        self._run = run             # None: the system's mixer, else the commands
+        self._call = call
         self._led_root = led_root or LED_ROOT
+        self._led_given = led_root is not None
         self._spawn = spawn or self._thread
         self._keypress = keypress
         self._led = None            # (kind) -> bool or None; a test or demo's stand-in for the files
@@ -289,7 +308,9 @@ class StatusKeys(Service):
                 if kind in _AUDIO:
                     out[kind] = read_audio(kind, self._run)
                 elif kind in _LED_NAME:
-                    out[kind] = (self._led or (lambda k: read_led(k, self._led_root)))(kind)
+                    from core.platform.input import native_lock_reader
+                    reader = self._led or (None if self._led_given else native_lock_reader()) or (lambda k: read_led(k, self._led_root))
+                    out[kind] = reader(kind)
                 else:
                     if outputs is None:
                         obs = self._obs

@@ -5,6 +5,23 @@ import { STRINGS } from "./strings.js";
 
 let dict = {};
 let lang = "en";
+// The product's name on this system (core/brand.py): the strings say "Alpenglow" (TEXT_NAME), the Windows
+// name; Linux has its own (brand.LINUX_NAME). From the core (i18n.strings "app"), or, on a page that cannot ask it, from the page's
+// <meta name="application-name">, which the server writes with this system's name (devserver.serve_static).
+const TEXT_NAME = "Alpenglow";
+let app = (() => {
+  try { const m = document.querySelector('meta[name="application-name"]'); return (m && m.content) || TEXT_NAME; } catch (e) { return TEXT_NAME; }
+})();
+
+/** The product's name on this system. */
+export function appName() { return app; }
+
+/** `s` with this system's product name in place of the strings' "Alpenglow". */
+export function named(s) { return app === TEXT_NAME || typeof s !== "string" ? s : s.split(TEXT_NAME).join(app); }
+
+function retitle() {
+  if (app !== TEXT_NAME && document.title.includes(TEXT_NAME)) document.title = named(document.title);
+}
 
 function fmt(s, params) {
   if (!params) return s;
@@ -15,7 +32,7 @@ export function t(key, params) {
   let s = dict[key];
   if (typeof s !== "string") {
     const e = STRINGS[key];
-    s = e ? e[0] : key;
+    s = e ? named(e[0]) : key;
   }
   return fmt(s, params);
 }
@@ -31,8 +48,10 @@ export async function load() {
     for (const [k, v] of Object.entries(d)) if (typeof v === "string" && k !== "ok") next[k] = v;
     dict = next;
     lang = r.lang || r.language || r.code || lang;
+    if (typeof r.app === "string" && r.app) app = r.app;
   }
   document.documentElement.lang = lang;
+  retitle();
 }
 
 /** The bundled strings (strings.js) in `code`: German for "de", else English. For a page that
@@ -41,9 +60,10 @@ export function useBundled(code) {
   lang = code === "de" ? "de" : "en";
   const col = lang === "de" ? 1 : 0;
   const next = {};
-  for (const [k, v] of Object.entries(STRINGS)) if (Array.isArray(v) && typeof v[col] === "string") next[k] = v[col];
+  for (const [k, v] of Object.entries(STRINGS)) if (Array.isArray(v) && typeof v[col] === "string") next[k] = named(v[col]);
   dict = next;
   document.documentElement.lang = lang;
+  retitle();
 }
 
 /** {code: name} and the current code, from i18n.languages (tolerant). */

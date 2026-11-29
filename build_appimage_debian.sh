@@ -111,8 +111,8 @@ EOF
 sed -i "s/@CXX_NEED@/$CXX_NEED/" "$APPDIR/AppRun"
 cat > "$APPDIR/basecamp-linux.desktop" <<'EOF'
 [Desktop Entry]
-Name=BaseCamp Linux
-Comment=Mountain Everest Max display control for Linux
+Name=Alpenglow
+Comment=Unofficial software for Mountain Everest, Makalu and DisplayPad
 Exec=BaseCamp-Linux
 Icon=basecamp-linux
 Type=Application

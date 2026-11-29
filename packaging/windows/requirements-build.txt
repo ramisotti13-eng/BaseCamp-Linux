@@ -1,0 +1,3 @@
+# The Windows build (packaging/windows/build.ps1), on top of tools/windows/requirements-win.txt.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10

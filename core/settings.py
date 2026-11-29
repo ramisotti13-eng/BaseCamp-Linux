@@ -21,8 +21,12 @@ Events: ``settings.profile_loaded {name, count}``, ``settings.profiles_changed``
 refresh live panels (it never did); the event lets an interface that wants to
 do so.
 """
+import logging
+
 from core.commands import CommandError
 from core.service import Service
+
+log = logging.getLogger("basecamp.core.settings")
 
 
 class SettingsService(Service):
@@ -74,6 +78,18 @@ class SettingsService(Service):
         count = self.config.import_backup(path)
         self.publish("restored", count=count)
         return count
+
+    def start(self):
+        """Carry an autostart entry of the former product name over, once
+        per start (core/platform/autostart.py migrate()). A failure only
+        leaves the entry as it was; it still starts the application."""
+        migrate = getattr(self.config, "migrate_autostart", None)
+        if migrate is None:
+            return
+        try:
+            migrate()
+        except Exception as e:
+            log.warning("autostart entry not migrated: %s", e)
 
     # ── Application ────────────────────────────────────────────────────────
     def autostart(self):

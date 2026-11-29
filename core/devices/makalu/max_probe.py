@@ -7,7 +7,7 @@ Mountain Makalu Max probe for BaseCamp-Linux (issue #115).
 
 Nothing to install: it talks to /dev/hidraw itself and needs no Python
 packages. If it says it has no permission, run it once with sudo. Close
-BaseCamp Linux first, so the two do not talk to the mouse at once.
+BaseCamp Linux (Alpenglow on Windows) first, so the two do not talk to the mouse at once.
 
 It reads and does not write. Every request it sends is checked against a
 short list of read requests before it leaves, and anything else is refused
@@ -41,6 +41,8 @@ USB traffic.
     C5 01 rr        read sensor register rr (registers 0 and 1, the sensor's id)
     C4 08 00 / 02   ask for the firmware versions, only on the device versions
                     the Windows software asks too
+    C4 11           ask for the battery (Makalu.dll's battery query, also read
+                    out by K2; answered with the charge and the cell reading)
 
 Each is a feature report on the interface the Windows software uses, followed
 by reading the answer back. Reverse engineered from Mountain Base Camp for
@@ -50,12 +52,16 @@ memory it considers blank and commits it; this probe does not do that.
 """
 import argparse
 import datetime
-import fcntl
 import json
 import os
 import platform
 import sys
 import time
+
+try:
+    import fcntl
+except ImportError:             # no hidraw on this system (Windows): run() says so
+    fcntl = None
 
 VID = 0x3282
 PID = 0x0002              # Makalu Max
@@ -75,9 +81,10 @@ SYSTEM = 0xC4
 ALLOWED = {
     READ_4: None,
     READ_1: None,
-    SENSOR: 0x01,
-    SYSTEM: 0x08,
+    SENSOR: (0x01,),
+    SYSTEM: (0x08, 0x11),      # firmware versions, battery
 }
+BATTERY = 0x11
 
 MEMORY_END = 4096          # the highest address the Windows library uses is 4031
 REGIONS_1 = ((0, 32), (128, 164), (256, 256 + 5 * 256), (3968, 4096))
@@ -87,7 +94,7 @@ REGIONS_1 = ((0, 32), (128, 164), (256, 256 + 5 * 256), (3968, 4096))
 def new_report():
     """An empty result, filled in by run()."""
     return {
-        "probe_version": 1,
+        "probe_version": 2,
         "device": "makalu_max",
         "created": datetime.datetime.now().isoformat(timespec="seconds"),
         "environment": {},
@@ -95,6 +102,7 @@ def new_report():
         "hidraw": [],
         "channel": None,
         "firmware": {},
+        "battery": {},
         "sensor": {},
         "memory": {},
         "notes": [],
@@ -103,7 +111,7 @@ def new_report():
 
 class ProbeError(Exception):
     """Why run() could not read the mouse. `code`: not_found, permission,
-    timeout."""
+    timeout, unsupported (no /dev/hidraw on this system)."""
 
     def __init__(self, code, message):
         super().__init__(message)
@@ -308,7 +316,7 @@ def check_allowed(payload):
     if cmd not in ALLOWED:
         raise RefusedRequest("command 0x%02X is not a read request" % cmd)
     sub = ALLOWED[cmd]
-    if sub is not None and payload[1] != sub:
+    if sub is not None and payload[1] not in sub:
         raise RefusedRequest("0x%02X 0x%02X is not a read request" % (cmd, payload[1]))
 
 
@@ -410,6 +418,24 @@ def firmware_version(ch, which):
     return None, None
 
 
+def battery(ch):
+    """The battery as Makalu.dll asks for it: (percent, cell reading, raw
+    answer), or (None, None, None) when the mouse does not answer that way.
+    The answer is `B0 C4 pp v0 v1 v2`: pp the charge in percent, v the cell
+    reading, 24 bits little-endian (K2 found the same in the library)."""
+    for _ in range(3):
+        d = ch.ask(bytes([SYSTEM, BATTERY, 0, 0]), settle=0.04)
+        if not d:
+            continue
+        for at in (0, 1):
+            if len(d) >= at + 6 and d[at] == ANSWER and d[at + 1] == SYSTEM:
+                pct = d[at + 2]
+                cell = d[at + 3] | (d[at + 4] << 8) | (d[at + 5] << 16)
+                return pct, cell, hexs(d)
+        time.sleep(0.1)
+    return None, None, None
+
+
 def asks_firmware(bcd):
     """Whether the Windows library asks this device version for firmware.
     It does for 0xD005 and for anything from 0x7505 up, and not otherwise."""
@@ -476,6 +502,8 @@ def run(vid=VID, pid=PID, dry_run=False, say=None, progress=None, root=None,
     (not_found) and no access (permission). The hidraw node is closed in
     every case.
     """
+    if fcntl is None:
+        raise ProbeError("unsupported", "the read-out talks to /dev/hidraw, which this system does not have")
     out = say or (lambda _text: None)
     step = progress or (lambda _stage, _pct: None)
     report = new_report()
@@ -552,6 +580,9 @@ def run(vid=VID, pid=PID, dry_run=False, say=None, progress=None, root=None,
                     out("  firmware %-9s %s" % (label, ver if ver is not None else "(no answer)"))
             else:
                 out("  firmware: not asked; Windows does not ask this device version")
+            pct, cell, raw = battery(ch)
+            report["battery"] = {"percent": pct, "cell": cell, "reply": raw}
+            out("  battery %s" % ("%d %% (cell %d)" % (pct, cell) if pct is not None else "(no answer)"))
             for register in (0, 1):
                 value, raw = read_sensor(ch, register)
                 report["sensor"]["reg%d" % register] = {"value": value, "reply": raw}
@@ -594,7 +625,7 @@ def main():
                         help="only look at the descriptors, send nothing")
     args = parser.parse_args()
 
-    print("Mountain Makalu Max probe for BaseCamp-Linux.")
+    print("Mountain Makalu Max probe for BaseCamp Linux (Alpenglow on Windows).")
     section("Mouse")
     try:
         report = run(args.vid, args.pid, args.dry_run, say=print)

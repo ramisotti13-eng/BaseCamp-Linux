@@ -14,7 +14,8 @@ import { attachRow, openSendDialog } from "../makalu-max.js";
 let scope = null;
 let lastTab = "general";              // the tab shown last, kept while the app runs
 
-const UPDATE_HINTS = { arch: "settings_update_hint_arch", debian: "settings_update_hint_debian", source: "settings_update_hint_source", appimage: "settings_update_hint_appimage" };
+const UPDATE_HINTS = { arch: "settings_update_hint_arch", debian: "settings_update_hint_debian", source: "settings_update_hint_source", appimage: "settings_update_hint_appimage",
+  "windows-installer": "settings_update_hint_windows_installer", "windows-portable": "settings_update_hint_windows_portable" };
 
 function updateError(code, message) {
   switch (code) {
@@ -195,7 +196,7 @@ export async function mount(el) {
   }
 
   // ── updates ────────────────────────────────────────────────────────────────
-  const U ={ version: "", type: "source", canInstall: false, info: null, checked: false, checking: false, state: "idle", pct: 0, error: "" };
+  const U ={ version: "", type: "source", canInstall: false, info: null, checked: false, checking: false, state: "idle", pct: 0, error: "", doneKind: "" };
   const updHost = h("div");
   function drawUpdates() {
     clear(updHost);
@@ -204,6 +205,7 @@ export async function mount(el) {
       line([t("settings_update_downloading", { pct: U.pct }),
         h("div", { class: "progress", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": U.pct }, h("i", { style: "width:" + U.pct + "%" }))]);
     } else if (U.state === "installing") line(t("settings_update_installing"));
+    else if (U.state === "done" && U.doneKind === "setup") line(t("settings_update_setup_started"));
     else if (U.state === "done") {
       line(t("settings_update_done"));
       updHost.append(h("div", { class: "actions" }, h("button", { class: "btn primary", type: "button", onclick: restart }, t("settings_update_restart"))));
@@ -214,7 +216,12 @@ export async function mount(el) {
           h("button", { class: "linkbtn", type: "button", onclick: () => openHistory({ focus: U.info.version }) }, t("upd_whats_new"))]);
         if (U.canInstall && U.info.url) updHost.append(h("div", { class: "actions" },
           h("button", { class: "btn primary", type: "button", onclick: download }, t("settings_update_button"))));
-        else updHost.append(h("div", { class: "help" }, t(UPDATE_HINTS[U.type] || UPDATE_HINTS.source)));
+        else {
+          updHost.append(h("div", { class: "help" }, t(UPDATE_HINTS[U.type] || UPDATE_HINTS.source)));
+          // Windows without the installer (the portable zip): the release page, to download by hand.
+          if (U.type.startsWith("windows-") && U.info.page) updHost.append(h("div", { class: "actions" },
+            h("button", { class: "btn primary", type: "button", id: "update-open-page", onclick: () => bc.openExternal(U.info.page) }, t("settings_update_open_page"))));
+        }
       } else if (U.checked) line(t("settings_update_current", { ver: U.version }));
       updHost.append(h("div", { class: "actions", style: "margin-top:12px" },
         h("button", { class: "btn", type: "button", disabled: U.checking, onclick: checkNow }, U.checking ? t("pluginmgr_loading") : t("set_update_check")),
@@ -242,7 +249,7 @@ export async function mount(el) {
   scope.on("update.available", (_t, p) => { if (p && p.version) { U.info = p; U.checked = true; if (U.state === "idle") drawUpdates(); } });
   scope.on("update.progress", (_t, p) => { U.state = "downloading"; U.pct = (p || {}).pct || 0; drawUpdates(); });
   scope.on("update.installing", () => { U.state = "installing"; drawUpdates(); });
-  scope.on("update.done", () => { U.state = "done"; drawUpdates(); });
+  scope.on("update.done", (_t, p) => { U.state = "done"; U.doneKind = (p || {}).kind || ""; drawUpdates(); });
   scope.on("update.error", (_t, p) => { U.state = "error"; U.errCode = (p || {}).code; U.error = (p || {}).message; drawUpdates(); });
 
   // ── device photos ──────────────────────────────────────────────────────────

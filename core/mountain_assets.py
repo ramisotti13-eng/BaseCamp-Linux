@@ -62,6 +62,7 @@ import urllib.request
 import zipfile
 import zlib
 
+from core import brand
 from core.cab import Cabinet, CabError
 from core.devices.displaypad import library as dplib
 from core.msi import MsiPackage, MsiError, SIGNATURE as CFB_SIGNATURE
@@ -71,7 +72,7 @@ log = logging.getLogger("basecamp.core.mountain_assets")
 BASECAMP_URL = "https://mountain.gg/assets/Base-Camp-Release-Notes_1.9.10-public.zip"
 ICON_PACK_URL = "https://mountain.gg/assets/Mountain-Icon-Pack.zip"
 
-USER_AGENT = "BaseCampLinux"
+USER_AGENT = brand.USER_AGENT
 TIMEOUT = 30                                # seconds without an answer
 DOWNLOAD_CAP = 400 * 1024 * 1024            # the Base Camp zip is 261 MB
 ICON_PACK_CAP = 64 * 1024 * 1024            # the icon pack is 0.8 MB

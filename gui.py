@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BaseCamp Linux - multi-device hub GUI.
+"""BaseCamp Linux (Alpenglow on Windows, core/brand.py): multi-device hub GUI.
 
 The entry point of every start (the AppImage imports it through
 appentry.py). Since 4.0 run() opens the web interface (ui_web/). The
@@ -23,7 +23,7 @@ import subprocess
 import os
 import json
 
-from core import runtime as _runtime
+from core import brand as _brand, runtime as _runtime
 _HERE   = _runtime.HERE
 # Process layout lives in core/runtime.py; these names stay because tests and
 # the rest of this file use them (tests patch gui._FROZEN).
@@ -32,8 +32,7 @@ _interpreter = _runtime.interpreter
 _BIN = _runtime.BIN
 _RES = _runtime.RES
 PYTHON = _runtime.PYTHON
-TRAY_HELPER = (os.path.join(_BIN, "basecamp-tray") if _FROZEN
-               else os.path.join(_HERE, "tray_helper.py"))
+TRAY_HELPER = _runtime.tray_helper(_FROZEN)
 
 STYLES = {"Analog": "analog", "Digital": "digital"}
 
@@ -136,7 +135,7 @@ def _make_device_registry(core):
 
 # ── Version ────────────────────────────────────────────────────────────────────
 
-APP_VERSION = "4.0.1"
+APP_VERSION = "4.1.0"
 
 #: Why the web interface could not start, when run() started this one in its
 #: place (None otherwise). The window says so once per version.
@@ -196,11 +195,11 @@ def _install_desktop_entry():
 
     desktop_dir  = os.path.join(_real_home, ".local", "share", "applications")
     os.makedirs(desktop_dir, exist_ok=True)
-    desktop_path = os.path.join(desktop_dir, "basecamp-linux.desktop")
+    desktop_path = os.path.join(desktop_dir, _brand.LINUX_DESKTOP_ID + ".desktop")
     with open(desktop_path, "w") as f:
         f.write(f"""[Desktop Entry]
-Name=BaseCamp Linux
-Comment=Unofficial Linux companion app for the Mountain Everest Max keyboard
+Name={_brand.NAME}
+Comment={_brand.SUBTITLE}
 Exec="{appimage_path}"
 Icon=basecamp-linux
 Type=Application
@@ -235,7 +234,7 @@ Categories=Utility;
     except FileNotFoundError:
         pass
 
-    print("Done. BaseCamp Linux should now appear in your app menu.")
+    print("Done. %s should now appear in your app menu." % _brand.NAME)
 
 
 def wants_classic(args, chosen):
@@ -291,8 +290,8 @@ def run():
     # new interface's.
     if wants_classic(sys.argv[1:], _config.load_interface()):
         if "--demo" in sys.argv:
-            print("[BaseCamp] --demo is the new interface's; the classic one has "
-                  "no demo mode.", file=sys.stderr, flush=True)
+            print("[%s] --demo is the new interface's; the classic one has "
+                  "no demo mode." % _brand.NAME, file=sys.stderr, flush=True)
             sys.exit(2)
         if "--classic" in sys.argv:
             # Asked for on the command line, so the autostart entry this
@@ -311,11 +310,11 @@ def run():
             from ui_web.app import main as web_main
             sys.exit(web_main([a for a in sys.argv[1:] if a != "--web"]))
         print(launch.fallback_line(why) if launch else
-              "[BaseCamp] The new interface cannot start (%s); starting the classic one." % why,
+              "[%s] The new interface cannot start (%s); starting the classic one." % (_brand.NAME, why),
               file=sys.stderr, flush=True)
         if "--demo" in sys.argv:
-            print("[BaseCamp] --demo is the new interface's; the classic one has "
-                  "no demo mode.", file=sys.stderr, flush=True)
+            print("[%s] --demo is the new interface's; the classic one has "
+                  "no demo mode." % _brand.NAME, file=sys.stderr, flush=True)
             sys.exit(2)
         _WEB_FALLBACK = why
     _load_classic()
@@ -339,8 +338,8 @@ def run():
         running = False
     if running:
         if not start_minimized:
-            print("[BaseCamp] already running, brought the existing window "
-                  "to the front", flush=True)
+            print("[%s] already running, brought the existing window "
+                  "to the front" % _brand.NAME, flush=True)
         sys.exit(0)
     if not start_minimized and load_splash_enabled():
         show_splash()

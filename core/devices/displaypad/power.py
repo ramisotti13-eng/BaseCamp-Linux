@@ -15,6 +15,12 @@ sperren", stored in CONFIG_DIR/displaypad_power.json:
             twelve keys), "logo" (the BaseCamp Linux logo) or "off" (dark).
             Unlocking or waking brings the page on the pad back. While the
             lock screen holds the pad its keys do nothing.
+  screensaver
+            after `seconds` without a key press, `picture` (a still or a GIF)
+            over the whole panel, the gaps between the keys included (plan
+            beyond K2, phase 1 item 4). The next press brings the keys back
+            and does nothing else. The lock screen and the auto-off come
+            first: a dark or locked pad shows no screensaver.
 
 PadPower decides; the service does. It runs on the core scheduler and tells
 the service through three callbacks: on_dark(bool) for the brightness,
@@ -42,7 +48,8 @@ SCREEN_MODES = ("clock", "picture", "logo")
 AUTO_OFF_MAX = 99 * 3600 + 59 * 60 + 59
 
 DEFAULTS = {"auto_off": {"enabled": False, "seconds": 10},
-            "lock": {"mode": "none", "picture": None, "hours": 24}}
+            "lock": {"mode": "none", "picture": None, "hours": 24},
+            "screensaver": {"enabled": False, "seconds": 300, "picture": None}}
 
 
 def settings_file():
@@ -65,9 +72,17 @@ def normalize(data):
         hours = 12 if int(lk.get("hours", 24)) == 12 else 24
     except (TypeError, ValueError):
         hours = 24
+    ss = data.get("screensaver") if isinstance(data.get("screensaver"), dict) else {}
+    try:
+        ss_secs = int(float(ss.get("seconds", DEFAULTS["screensaver"]["seconds"])))
+    except (TypeError, ValueError):
+        ss_secs = DEFAULTS["screensaver"]["seconds"]
+    ss_pic = ss.get("picture") if isinstance(ss.get("picture"), str) and ss.get("picture") else None
     return {"auto_off": {"enabled": bool(ao.get("enabled", False)),
                          "seconds": max(1, min(AUTO_OFF_MAX, secs))},
-            "lock": {"mode": mode, "picture": pic, "hours": hours}}
+            "lock": {"mode": mode, "picture": pic, "hours": hours},
+            "screensaver": {"enabled": bool(ss.get("enabled", False)) and ss_pic is not None,
+                            "seconds": max(5, min(AUTO_OFF_MAX, ss_secs)), "picture": ss_pic}}
 
 
 def load_settings(path=None):
@@ -94,11 +109,12 @@ class PadPower:
     logo), `store` (load, save) the settings' persistence."""
 
     def __init__(self, scheduler, on_dark, on_screen, on_change=None, live=None,
-                 events=None, now=time.time, res_path=None, store=None):
+                 events=None, now=time.time, res_path=None, store=None, on_saver=None):
         self.scheduler = scheduler
         self.on_dark = on_dark
         self.on_screen = on_screen
         self.on_change = on_change or (lambda: None)
+        self.on_saver = on_saver or (lambda path: None)
         self.live = live
         self._events_factory = events
         self.now = now
@@ -114,6 +130,9 @@ class PadPower:
         self._heard_lock = False  # an event came for the current watcher
         self.idle_handle = None
         self.clock_handle = None
+        self.saver_handle = None
+        self.saver_on = False     # idle long enough for the screensaver
+        self._saver = None        # the screensaver picture last told the service
         self.started = False
         self.stopped = False
         self._dark = False        # what on_dark was last told
@@ -144,11 +163,18 @@ class PadPower:
     def dark(self):
         return self.idle_dark or (self.away and self.mode == "off")
 
+    @property
+    def saver_showing(self):
+        """The screensaver holds the pad: idle long enough, not dark, not locked."""
+        return self.saver_on and not self.dark and not self.lock_showing
+
     def state(self):
         return {"auto_off": dict(self.settings["auto_off"]),
                 "lock": dict(self.settings["lock"]),
                 "locked": self.locked, "sleeping": self.sleeping,
                 "dark": self.dark, "screen": self.screen_active,
+                "screensaver": dict(self.settings["screensaver"]),
+                "saver": self.saver_showing,
                 "watching": self.watching}
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -161,10 +187,11 @@ class PadPower:
         self.started = True
         self._watch()
         self._arm_idle()
+        self._arm_saver()
 
     def stop(self):
         self.stopped = True
-        for name in ("idle_handle", "clock_handle"):
+        for name in ("idle_handle", "clock_handle", "saver_handle"):
             h = getattr(self, name)
             if h is not None:
                 self.scheduler.cancel(h)
@@ -180,6 +207,24 @@ class PadPower:
         if not s["auto_off"]["enabled"] and self.idle_dark:
             self.idle_dark = False          # switched off while dark: light up
         self._arm_idle()
+        self._update()
+
+    def set_screensaver(self, enabled=None, seconds=None, picture=None):
+        ss = dict(self.settings["screensaver"])
+        if enabled is not None:
+            ss["enabled"] = bool(enabled)
+        if seconds is not None:
+            ss["seconds"] = seconds
+        if picture is not None:
+            ss["picture"] = picture or None
+        s = normalize(dict(self.settings, screensaver=ss))
+        self.settings = s
+        self._save(s)
+        if not s["screensaver"]["enabled"]:
+            self.saver_on = False
+        elif self.saver_on:
+            self._saver = ""                 # a new picture: shown again
+        self._arm_saver()
         self._update()
 
     def set_lock(self, mode=None, picture=None, hours=None):
@@ -207,7 +252,10 @@ class PadPower:
         self._redraw()
         if self.started:
             self._watch()
+        if not self.settings["screensaver"]["enabled"]:
+            self.saver_on = False
         self._arm_idle()
+        self._arm_saver()
         self._update()
 
     # ── Events ────────────────────────────────────────────────────────────────
@@ -219,19 +267,30 @@ class PadPower:
             return True
         if self.idle_dark:
             self.idle_dark = False
+            self.saver_on = False
             self._arm_idle()
+            self._arm_saver()
+            self._update()
+            return True
+        if self.saver_on:
+            self.saver_on = False
+            self._arm_idle()
+            self._arm_saver()
             self._update()
             return True
         self._arm_idle()
+        self._arm_saver()
         return False
 
     def wake(self):
         """Light the pad up again if the auto-off turned it off (somebody
         changed its brightness) and count from now."""
-        if self.idle_dark:
+        if self.idle_dark or self.saver_on:
             self.idle_dark = False
+            self.saver_on = False
             self._update()
         self._arm_idle()
+        self._arm_saver()
 
     def session_event(self, kind, active):
         """From the session watcher, on the scheduler: ("lock"|"sleep", bool)."""
@@ -342,6 +401,22 @@ class PadPower:
         self.idle_dark = True
         self._update()
 
+    def _arm_saver(self):
+        if self.saver_handle is not None:
+            self.scheduler.cancel(self.saver_handle)
+            self.saver_handle = None
+        ss = self.settings["screensaver"]
+        if self.stopped or not self.started or not ss["enabled"] or self.saver_on:
+            return
+        self.saver_handle = self.scheduler.call_later(ss["seconds"] * 1000, self._saver_fire)
+
+    def _saver_fire(self):
+        self.saver_handle = None
+        if self.stopped or not self.settings["screensaver"]["enabled"]:
+            return
+        self.saver_on = True
+        self._update()
+
     def _arm_clock(self):
         if self.clock_handle is not None:
             self.scheduler.cancel(self.clock_handle)
@@ -389,14 +464,15 @@ class PadPower:
         if self.stopped:
             return
         screen = self.screen_active
-        paused = self.dark or self.lock_showing
+        saver = self.saver_showing
+        paused = self.dark or self.lock_showing or saver
         if paused != self._paused and self.live is not None:
             self._paused = paused
             if paused:
                 self.live.pause()
             else:
-                # Leaving the lock screen sends the whole page: no extra push.
-                self.live.resume(push=self._screen is None)
+                # Leaving the lock screen or the screensaver sends the whole page: no extra push.
+                self.live.resume(push=self._screen is None and self._saver is None)
         if screen:
             pic = self.screen_picture()
             if pic is None:
@@ -408,6 +484,10 @@ class PadPower:
         elif self._screen is not None:
             self._screen = None
             self.on_screen(None)
+        want = self.settings["screensaver"]["picture"] if saver else None
+        if want != self._saver:
+            self._saver = want
+            self.on_saver(want)
         if self.dark != self._dark:
             self._dark = self.dark
             self.on_dark(self._dark)

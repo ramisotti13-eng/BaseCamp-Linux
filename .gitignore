@@ -40,3 +40,12 @@ protocol/
 # Screenshots and files of Mountain's Windows Base Camp, used as a visual
 # reference for the new UI. Mountain/Listan material: keep it out of the repo.
 reference/
+
+.venv-win/
+
+# The Windows build (packaging/windows/build.ps1) writes dist\Alpenglow\, the zip and
+# the setup into dist\ and PyInstaller's work folder into build\windows\ (both above);
+# copies of its files elsewhere in the checkout:
+Alpenglow-*-portable.zip
+Alpenglow-*-setup.exe
+Alpenglow-*.sha256

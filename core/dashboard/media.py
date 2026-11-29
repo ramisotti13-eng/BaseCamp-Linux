@@ -18,6 +18,12 @@ track, kept until the next): a phone gets re-encoded bytes only, never a path.
 
 `MprisPlayer.read()` blocks for up to two seconds: the service calls it off
 the scheduler thread.
+
+Where the system has media sessions instead of MPRIS (Windows), the player is
+a SessionPlayer: the same interface on core/platform/media.sessions(), whose
+cover is a file in the runtime folder handed over as a file:// address (that
+folder is one of the places a local cover may come from).
+core/platform/media.player() chooses.
 """
 import base64
 import http.client
@@ -31,7 +37,10 @@ import stat
 import subprocess
 import tempfile
 import time
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
+from urllib.request import url2pathname
+
+from core import brand
 
 log = logging.getLogger("basecamp.core.dashboard")
 
@@ -112,7 +121,7 @@ def fetch(url, max_bytes=MAX_COVER_BYTES, resolve=resolve_public, opener=open_pi
         conn = opener(u.scheme, u.hostname, port, ip, timeout)
         try:
             conn.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""),
-                         headers={"User-Agent": "BaseCamp-Linux"})
+                         headers={"User-Agent": brand.USER_AGENT})
             resp = conn.getresponse()
             if resp.status in (301, 302, 303, 307, 308):
                 nxt = resp.getheader("Location")
@@ -134,10 +143,27 @@ def fetch(url, max_bytes=MAX_COVER_BYTES, resolve=resolve_public, opener=open_pi
     return None
 
 
+def cover_roots():
+    """The folders a local cover may come from: the user's home (the cache
+    too), /tmp, the temp folder, /run/user/<uid> and the runtime folder
+    (paths.runtime_dir(), where the Windows media session's covers go)."""
+    roots = [os.path.expanduser("~"), "/tmp", tempfile.gettempdir()]
+    if hasattr(os, "getuid"):
+        roots.append("/run/user/%d" % os.getuid())
+    try:
+        from core.platform import paths
+        run = paths.runtime_dir()
+    except Exception:
+        run = None
+    if run:
+        roots.append(run)
+    return roots
+
+
 def local_cover_ok(path, roots=None):
     """May the file at `path` be read as a cover? A regular file (symlinks
-    followed first, then judged) under the user's home (the cache too),
-    /tmp or /run/user/<uid>, with an image extension, at most MAX_COVER_BYTES."""
+    followed first, then judged) under one of cover_roots(), with an image
+    extension, at most MAX_COVER_BYTES."""
     try:
         real = os.path.realpath(path)
         if os.path.splitext(real)[1].lower() not in IMAGE_EXT:
@@ -147,9 +173,7 @@ def local_cover_ok(path, roots=None):
     except (OSError, ValueError):
         return False
     if roots is None:
-        roots = [os.path.expanduser("~"), "/tmp", tempfile.gettempdir()]
-        if hasattr(os, "getuid"):
-            roots.append("/run/user/%d" % os.getuid())
+        roots = cover_roots()
     for root in roots:
         root = os.path.realpath(root)
         if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
@@ -194,7 +218,7 @@ def load_cover(url, fetcher=None, roots=None):
     from PIL import Image, ImageOps
     try:
         if url.startswith("file://"):
-            path = unquote(urlparse(url).path)
+            path = url2pathname(urlparse(url).path)     # file:///C:/x.png on Windows too
             if not local_cover_ok(path, roots):
                 return ""
             img = Image.open(os.path.realpath(path))
@@ -256,3 +280,30 @@ class MprisPlayer:
 
     def control(self, action):
         self._run(ACTIONS[action])
+
+
+class SessionPlayer(MprisPlayer):
+    """MprisPlayer's interface on the system's media sessions
+    (core/platform/media.sessions(), Windows): `source.info()` gives
+    {title, artist, status, player, art_url, ...} or None,
+    `source.control(action)` presses a button."""
+
+    def __init__(self, source, clock=time.monotonic):
+        super().__init__(run=lambda *a: "", clock=clock)
+        self._source = source
+
+    def read(self):
+        info = self._source.info()
+        if not info:
+            return None
+        return {"title": str(info.get("title") or "")[:MAX_TEXT],
+                "artist": str(info.get("artist") or "")[:MAX_TEXT],
+                "status": str(info.get("status") or ""), "player": str(info.get("player") or ""),
+                "cover": self._cover_for(str(info.get("art_url") or ""))}
+
+    def control(self, action):
+        ACTIONS[action]                  # an unknown one is a KeyError, as with MPRIS
+        try:
+            self._source.control(action)
+        except Exception as e:
+            log.info("the player did not take %s: %s", action, e)

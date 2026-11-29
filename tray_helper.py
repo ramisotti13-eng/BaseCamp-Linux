@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Tray icon helper — runs as real user, communicates with main GUI via signals.
+"""Tray icon helper -- runs as real user, talks to the main GUI process.
+
+Open and Quit reach the application, and the helper learns that the
+application has ended, through core/platform/trayctl.py: SIGUSR1/SIGUSR2 and
+os.kill(pid, 0) on Linux, named events and a process handle on Windows (where
+os.kill(pid, 0) would terminate the application). The helper ends with the
+application, also while icon.run() is running: watch_parent stops the icon.
 
 Resilient against the X11 systray manager going away (desktop panel restart,
 notification area recreated, idle reaping). pystray's Xorg backend raises
@@ -19,9 +25,12 @@ The logic lives in main() so a thin frozen entry (tray_entry.py) can import it,
 which lets the source overlay replace this file for live updates (issue #20
 follow-up). Run directly (`python tray_helper.py <pid> [lang.json]`) still works.
 """
-import sys, os, signal, json, threading, time, logging
+import sys, os, json, threading, time, logging
 import pystray
 from PIL import Image
+
+from core import brand
+from core.platform import trayctl
 
 
 class _UndockedReport(logging.Filter):
@@ -49,6 +58,10 @@ logging.getLogger("pystray._base").addFilter(_UndockedReport())
 # a row for the icon to be rebuilt, so the notification area may be gone for
 # up to twice this without anything happening. See watch_docked.
 _DOCK_POLL_S = 3.0
+
+# How long the parent watcher waits on the application per look. On Windows
+# the wait returns the moment the application ends; on Linux it is polled.
+_PARENT_POLL_S = 1.0
 
 
 def _res_dir():
@@ -119,8 +132,36 @@ def watch_docked(icon, should_run, poll=_DOCK_POLL_S, sleep=time.sleep):
     return False
 
 
+def watch_parent(icon, watch, done, poll=_PARENT_POLL_S):
+    """Stop `icon` once the application it belongs to has ended.
+
+    icon.run() blocks for as long as the icon is up, so the supervision loop
+    in main() only notices a vanished application between two runs, which
+    can be never: the icon stayed in the notification area after the
+    application was gone. `watch` is a trayctl.process_watch of the
+    application, `done` is set when this icon's run is over. The stop is
+    repeated until then, since a stop that lands before run() has started
+    its loop can be lost. True if the application ended.
+    """
+    ended = False
+    while not done.is_set():
+        if not ended:
+            if not watch.wait(poll):
+                continue
+            ended = True
+            print("[Tray] the application has ended; removing the icon",
+                  file=sys.stderr, flush=True)
+        try:
+            icon.stop()
+        except Exception:
+            pass
+        done.wait(poll)
+    return ended
+
+
 def main():
     main_pid = int(sys.argv[1])
+    watch = trayctl.process_watch(main_pid)
 
     # Optional 3rd argument: path to lang JSON file
     open_label, quit_label = "Open", "Quit"
@@ -149,16 +190,9 @@ def main():
         must never raise, and a missing socket only means the app is not
         listening yet.
         """
-        import socket
-        runtime = os.environ.get("XDG_RUNTIME_DIR")
-        path = (os.path.join(runtime, "basecamp-control.sock") if runtime
-                else f"/tmp/basecamp-control-{os.getuid()}.sock")
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(2)
-                sock.connect(path)
-                sock.sendall((json.dumps(payload) + "\n").encode())
-                return json.loads(sock.makefile().readline() or "{}")
+            from shared.ipc import send_command
+            return send_command(payload, timeout=2)
         except Exception:
             return {}
 
@@ -185,25 +219,29 @@ def main():
         return _switch
 
     def on_open(icon, item):
-        os.kill(main_pid, signal.SIGUSR1)
+        trayctl.request_open(main_pid)
 
     def on_quit(icon, item):
         state["run"] = False
-        try:
-            os.kill(main_pid, signal.SIGUSR2)
-        except OSError:
-            pass
+        trayctl.request_quit(main_pid)
         icon.stop()
+
+    def on_stop():
+        """The application asks the helper to go (Windows: its stop event;
+        on Linux SIGTERM ends the helper by itself)."""
+        state["run"] = False
+        icon = state.get("icon")
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                pass
+
+    trayctl.on_stop_request(on_stop)
 
     def main_alive():
         """True while the GUI process we belong to is still running."""
-        try:
-            os.kill(main_pid, 0)
-            return True
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
+        return watch.alive()
 
     def build_icon():
         img = Image.open(os.path.join(_res_dir(), "resources", "app_icon_32.png"))
@@ -223,7 +261,7 @@ def main():
             items.append(pystray.MenuItem(pages_label, pystray.Menu(page_menu)))
         items.append(pystray.MenuItem(quit_label, on_quit))
         menu = pystray.Menu(*items)
-        return pystray.Icon("MountainEvMax", img, "Mountain Everest Max", menu)
+        return pystray.Icon("MountainEvMax", img, brand.NAME, menu)
 
     # Supervise the tray. If the systray manager disappears, pystray raises out
     # of run() (or run() returns); rebuild and re-dock as long as the GUI is
@@ -239,6 +277,9 @@ def main():
         done = threading.Event()
         try:
             icon = build_icon()
+            state["icon"] = icon
+            threading.Thread(target=watch_parent, args=(icon, watch, done),
+                             name="tray-parent", daemon=True).start()
             if watch_docked_applies(icon):
                 threading.Thread(
                     target=watch_docked,
@@ -254,6 +295,7 @@ def main():
             print(f"[Tray] {type(e).__name__}: {e} — re-docking", file=sys.stderr)
         finally:
             done.set()
+            state["icon"] = None
         if not state["run"] or not main_alive():
             break
         if time.monotonic() - started > 5.0:

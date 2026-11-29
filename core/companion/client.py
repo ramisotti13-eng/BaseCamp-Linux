@@ -14,7 +14,9 @@ on_event(kind, *args) is called on the worker thread:
   ("line", cmd, fields)         any other line (PING and PONG are handled)
 It must return quickly; the service posts what it needs to the scheduler.
 """
+import errno
 import logging
+import os
 import select
 import socket
 import threading
@@ -23,6 +25,15 @@ import time
 from core.companion.protocol import LineReader, MAX_LINE, format_line, parse_line
 
 log = logging.getLogger("basecamp.core.companion")
+
+
+def _os_error(err):
+    """The OSError (ConnectionRefusedError and so on) for a socket error code;
+    Windows' strerror does not know the socket codes, their name is shown then."""
+    text = os.strerror(err)
+    if text.startswith("Unknown error"):
+        text = errno.errorcode.get(err, text)
+    return OSError(err, text)
 
 
 class SatelliteClient:
@@ -37,7 +48,7 @@ class SatelliteClient:
         self.host = host
         self.port = int(port)
         self.on_event = on_event
-        self._connect = connect or socket.create_connection
+        self._connect = connect or self._open
         self.backoff = tuple(backoff or self.BACKOFF)
         self._clock = clock
         self.max_line = max_line
@@ -92,6 +103,47 @@ class SatelliteClient:
             pass
 
     # ── The worker ────────────────────────────────────────────────────────
+    def _open(self, address, timeout):
+        """socket.create_connection that stop() cuts short. Windows takes two
+        seconds to report a refused port on this machine (it retries the
+        SYN), longer than stop() waits for the thread."""
+        host, port = address
+        end = time.monotonic() + timeout
+        last = None
+        for family, kind, proto, _name, addr in socket.getaddrinfo(host, port, 0,
+                                                                   socket.SOCK_STREAM):
+            sock = socket.socket(family, kind, proto)
+            try:
+                sock.setblocking(False)
+                err = sock.connect_ex(addr)
+                if err not in (0, errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY):
+                    raise _os_error(err)
+                while err:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        raise TimeoutError("timed out")
+                    _r, w, x = select.select([self._wake_r], [sock], [sock], left)
+                    if self._stop.is_set():
+                        raise OSError("stopped")
+                    if w or x:              # Windows reports a failed connect in x
+                        err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                        if err:
+                            raise _os_error(err)
+                        break
+                    try:                    # a stale wake-up byte: drop it, wait on
+                        while self._wake_r.recv(256):
+                            pass
+                    except OSError:
+                        pass
+                sock.setblocking(True)
+                return sock
+            except OSError as e:
+                sock.close()
+                last = e
+                if self._stop.is_set():
+                    break
+        raise last or OSError("no address for %s" % host)
+
     def _emit(self, kind, *args):
         try:
             self.on_event(kind, *args)
@@ -104,6 +156,8 @@ class SatelliteClient:
             try:
                 sock = self._connect((self.host, self.port), self.CONNECT_TIMEOUT_S)
             except OSError as e:
+                if self._stop.is_set():
+                    break
                 status = "unreachable" if isinstance(
                     e, (ConnectionRefusedError, socket.timeout, TimeoutError)) else "error"
                 self._emit("state", status, str(e) or type(e).__name__)

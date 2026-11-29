@@ -158,6 +158,17 @@ class PluginContext:
         state["handle"] = sched.call_later(ms, _loop)
         return cancel
 
+    def refresh_page(self, plugin_id):
+        """Your plugin's page in the window should be asked again: call it
+        when something on it changed on your side (a value, a status, a new
+        picture). Cheap; the window asks page() at most a few times a second
+        and only while the page is open. Does nothing in the classic
+        interface, which shows create_panel() instead (docs/PLUGINS.md,
+        "Plugin pages")."""
+        svc = self._service("plugins")
+        if svc is not None and hasattr(svc, "refresh_page"):
+            svc.refresh_page(plugin_id)
+
     # ── Device access ─────────────────────────────────────────────────────────
 
     def get_displaypad(self):
@@ -186,6 +197,45 @@ class PluginContext:
         dp = self.get_displaypad()
         if dp and hasattr(dp, "push_plugin_image"):
             dp.push_plugin_image(key_index, pil_image)
+
+    def displaypad_area_size(self, keys):
+        """(width, height) of the panel over a block of DisplayPad keys (a
+        whole rectangle of the 6 x 2 grid, two keys or more, the gaps between
+        them included), or None when the keys are not a block. Draw a picture
+        of this size for push_displaypad_area (BaseCamp 4.1.0)."""
+        from core.devices.displaypad import protocol
+        rect = protocol.keys_rect(keys, protocol.AREA_BLEED)
+        if rect is None or len(set(keys)) < 2:
+            return None
+        return (rect[2] - rect[0] + 1, rect[3] - rect[1] + 1)
+
+    def displaypad_area_windows(self, keys):
+        """Where the keys' windows are inside the picture for
+        push_displaypad_area: [(x, y, w, h)], row by row, or None. Put text
+        inside them; the gaps between keys are hidden (BaseCamp 4.1.0)."""
+        from core.devices.displaypad import protocol
+        if len(set(keys)) < 2:
+            return None
+        return protocol.area_windows(keys, protocol.AREA_BLEED)
+
+    def push_displaypad_area(self, keys, pil_image):
+        """One picture over a block of keys of the page on the pad, the gaps
+        between them included: a cover over four keys, a clock over a row.
+        Thread-safe, any size (cut to the block). True when it was taken;
+        False for keys that are not a block, a pad turned by 90 or 270
+        degrees, or no DisplayPad service. Keys under it keep their own
+        pictures in the editor; on the pad the area covers them until the
+        page changes or clear_displaypad_area (BaseCamp 4.1.0)."""
+        svc = self._service("displaypad")
+        if svc is None or not hasattr(svc, "push_area"):
+            return False
+        return bool(svc.push_area(list(keys), pil_image))
+
+    def clear_displaypad_area(self, keys):
+        """The block's keys show their own pictures again."""
+        svc = self._service("displaypad")
+        if svc is not None and hasattr(svc, "clear_area"):
+            svc.clear_area(list(keys))
 
     def push_keyboard_dbutton_image(self, button, pil_image):
         """Put a picture on one of the Everest Max's D1-D4 keys (button 0-3).

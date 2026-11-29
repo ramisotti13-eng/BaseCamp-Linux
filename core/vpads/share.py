@@ -362,8 +362,9 @@ def map_status_pictures(action, fn, _depth=0):
     for chain in ("actions", "extra"):
         if isinstance(out.get(chain), list):
             out[chain] = [map_status_pictures(a, fn, _depth + 1) for a in out[chain]]
-    if isinstance(out.get("double"), dict):
-        out["double"] = map_status_pictures(out["double"], fn, _depth + 1)
+    for sub in ("double", "hold", "release"):
+        if isinstance(out.get(sub), dict):
+            out[sub] = map_status_pictures(out[sub], fn, _depth + 1)
     if t == "set_key" and isinstance(out.get("action"), str):
         try:
             target = json.loads(out["action"])

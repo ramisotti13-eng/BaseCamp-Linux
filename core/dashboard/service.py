@@ -108,8 +108,8 @@ class DashboardService(Service):
 
     def _player(self):
         if self._media is None:
-            from core.dashboard.media import MprisPlayer
-            self._media = MprisPlayer()
+            from core.platform import media as platform_media
+            self._media = platform_media.player()
         return self._media
 
     def _layout(self):

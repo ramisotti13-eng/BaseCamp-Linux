@@ -86,6 +86,15 @@ from ui_web.devserver import read_json, send, serve_static, stream_events
 
 log = logging.getLogger("basecamp.ui_web.remote")
 
+# Windows answers a taken port with WSAEADDRINUSE (10048) or, when the other
+# program holds it in a way SO_REUSEADDR cannot share, WSAEACCES (10013).
+_WIN_PORT_TAKEN = (10013, 10048)
+
+
+def _port_taken(exc):
+    """Did binding fail because another program has the port?"""
+    return exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in _WIN_PORT_TAKEN
+
 COOKIE = "bc_remote"
 COOKIE_MAX_AGE = 31536000
 #: The phone page, for / and /pair.
@@ -130,6 +139,16 @@ class _CappedServer(ThreadingHTTPServer):
     (head_started/head_done) is cut on the serving loop (service_actions)."""
 
     daemon_threads = True
+
+    def server_bind(self):
+        # Where the system has SO_EXCLUSIVEADDRUSE (Windows), SO_REUSEADDR would let
+        # another program bind the same port beside us and take our phones' requests:
+        # bind exclusively there instead. Elsewhere SO_REUSEADDR only skips TIME_WAIT.
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
 
     def __init__(self, address, handler, cap=MAX_CONNECTIONS):
         self._slots = threading.BoundedSemaphore(cap)
@@ -926,7 +945,7 @@ class RemoteHost:
             try:
                 srv = RemoteServer(self.bridge, self.static_dir, self.remote, port)
             except OSError as e:
-                code = "port_in_use" if e.errno == errno.EADDRINUSE else "cannot_listen"
+                code = "port_in_use" if _port_taken(e) else "cannot_listen"
                 log.warning("remote access cannot listen on port %d: %s", port, e)
                 self.error = {"code": code, "port": port, "error": str(e)}
                 # Kept on the service first, so a page reading settings() on the event sees it.

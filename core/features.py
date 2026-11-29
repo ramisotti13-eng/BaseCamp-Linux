@@ -32,6 +32,12 @@ What "off" means is up to each feature's code; what they share is here:
 
 Commands: features.get -> {features: [...], off_types: [...]},
 features.set {feature, on} -> the same.
+
+A feature that needs platform work still to come on this system
+(core/platform/syscheck_items.later_switches(); none on any system since
+W2) is off and not available:
+features.get gives it "available": false and "later": true, features.set
+refuses it (code "later").
 """
 import glob
 import json
@@ -41,6 +47,7 @@ import threading
 from collections import namedtuple
 
 from core.commands import CommandError
+from core.platform import syscheck_items
 from core.service import Service
 
 log = logging.getLogger("basecamp.core.features")
@@ -307,11 +314,13 @@ def type_allowed(type_id):
 class FeaturesService(Service):
     name = "features"
 
-    def __init__(self, app, config_dir, features=None):
+    def __init__(self, app, config_dir, features=None, later=None):
         super().__init__(app)
         self.config_dir = config_dir
         self.path = os.path.join(config_dir, STORE_FILE)
         self.features = list(features if features is not None else FEATURES)
+        # Off until this system has what they need (core/platform/syscheck_items.py).
+        self.later = frozenset(syscheck_items.later_switches() if later is None else later)
         self._lock = threading.Lock()
         self._told = set()
         self._unsubs = []
@@ -338,6 +347,8 @@ class FeaturesService(Service):
         f = self._feature(fid)
         if f is None:
             return True
+        if fid in self.later:
+            return False
         if f.service:
             svc = self._own(f)
             if svc is None or not hasattr(svc, "feature_enabled"):
@@ -378,11 +389,14 @@ class FeaturesService(Service):
     def get(self):
         out = []
         for f in self.features:
-            available = not f.service or self._own(f) is not None
-            out.append({"id": f.id, "group": f.group, "on": self.is_on(f.id),
-                        "default": bool(f.default), "types": list(f.types),
-                        "own": bool(f.service), "available": available,
-                        "route": f.route, "el": f.el})
+            available = (not f.service or self._own(f) is not None) and f.id not in self.later
+            row = {"id": f.id, "group": f.group, "on": self.is_on(f.id),
+                   "default": bool(f.default), "types": list(f.types),
+                   "own": bool(f.service), "available": available,
+                   "route": f.route, "el": f.el}
+            if f.id in self.later:
+                row["later"] = True
+            out.append(row)
         return {"features": out, "groups": list(GROUPS), "off_types": self.off_types()}
 
     # ── Switching ─────────────────────────────────────────────────────────
@@ -392,6 +406,8 @@ class FeaturesService(Service):
             raise CommandError("no such feature: %s" % feature, code="unknown")
         if not isinstance(on, bool):
             raise CommandError("on must be true or false")
+        if f.id in self.later:
+            raise CommandError("%s is not available yet on this system" % f.id, code="later")
         if f.service:
             svc = self._own(f)
             if svc is None or not hasattr(svc, "set_feature_enabled"):

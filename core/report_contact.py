@@ -9,15 +9,17 @@ interface shows no mail button.
 """
 import urllib.parse
 
+from core import brand
+
 #: The address bug reports go to (a dedicated address for reports).
 REPORT_EMAIL = "basecamplinux@gmail.com"
 #: The issue the Makalu Max read-outs belong to.
-ISSUE_URL = "https://github.com/ramisotti13-eng/BaseCamp-Linux/issues/115"
+ISSUE_URL = brand.REPO_URL + "/issues/115"
 
-SUBJECT = "BaseCamp Linux bug report"
-SUBJECT_MAKALU_MAX = "BaseCamp Linux: Makalu Max read-out (#115)"
-BODY = ("Hello,\n\nthe bug report of BaseCamp Linux is attached (a ZIP file).\n\n"
-        "What happened:\n\n")
+SUBJECT = "%s bug report" % brand.NAME
+SUBJECT_MAKALU_MAX = "%s: Makalu Max read-out (#115)" % brand.NAME
+BODY = ("Hello,\n\nthe bug report of %s is attached (a ZIP file).\n\n"
+        "What happened:\n\n") % brand.NAME
 BODY_MAKALU_MAX = ("Hello,\n\nthe read-out of my Makalu Max is attached (a ZIP file with "
                    "makalu-max-probe.txt in it), for issue #115.\n")
 

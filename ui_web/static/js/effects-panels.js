@@ -121,7 +121,7 @@ export async function mountEffects(main, scope, opts = {}) {
     const parts = [];
     if (on) {
       const w = st.watcher || "off";
-      parts.push(chip(t("fx_watch_" + w), w === "refused" || w === "unavailable", w === "watching"));
+      parts.push(chip(t("fx_watch_" + w), w === "refused" || w === "unavailable" || w === "unsupported", w === "watching"));
     }
     const quiet = n.quiet;
     const from = h("input", { class: "field", type: "time", id: "fx-quiet-from", value: quiet.from, "aria-label": t("fx_quiet_from") });

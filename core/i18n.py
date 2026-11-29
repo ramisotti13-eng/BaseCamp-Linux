@@ -65,11 +65,18 @@ def load(lang_dir, code, environ=None):
             if english:
                 merged = dict(english)
                 merged.update(strings)
-                return merged
-        return strings
+                return _named(merged)
+        return _named(strings)
     fallback = default_for_env(available(lang_dir), environ)
     strings = _read(os.path.join(lang_dir, "%s.json" % fallback))
-    return strings if strings is not None else {}
+    return _named(strings) if strings is not None else {}
+
+
+def _named(strings):
+    """The strings with this system's product name (core/brand.py named():
+    the files say Alpenglow, Linux says BaseCamp Linux)."""
+    from core import brand
+    return {k: brand.named(v) for k, v in strings.items()}
 
 
 def _read(path):
@@ -208,7 +215,8 @@ class I18nService(Service):
             code = self.code
         if code not in self.avail:
             raise CommandError("unknown language: %s" % code)
-        return {"code": code, "strings": self.strings_for(code)}
+        from core import brand
+        return {"code": code, "strings": self.strings_for(code), "app": brand.NAME}
 
     def _cmd_set_language(self, code):
         from core.commands import CommandError

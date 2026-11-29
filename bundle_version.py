@@ -22,6 +22,15 @@ def app_version():
     return m.group(1)
 
 
+def numeric_version(version=None):
+    """The version as the four numbers Windows' version fields take (the
+    Windows build's program files, its setup): '4.1.0-beta.2' -> (4, 1, 0, 0).
+    A pre-release counts as its release."""
+    main = (version or app_version()).split("-", 1)[0]
+    nums = [int(p) for p in main.split(".") if p.isdigit()][:4]
+    return tuple(nums + [0] * (4 - len(nums)))
+
+
 def bundle_version_data(workpath):
     """Writes BUNDLED_VERSION into PyInstaller's work directory and returns
     the (source, destination) pair for an Analysis' datas: the file lands

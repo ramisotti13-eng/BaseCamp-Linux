@@ -35,7 +35,7 @@ export async function mount(el) {
       toast(t(want ? "feat_now_on" : "feat_now_off", { name: features.label(f.id) }), "ok");
       draw(id);
     });
-    const note = !f.available ? t("feat_unavailable") : null;
+    const note = !f.available ? t(f.later ? "feat_later" : "feat_unavailable") : null;
     return h("div", { class: "featrow" + (f.on ? " on" : ""), id: "feat-" + f.id },
       h("label", { class: "featsw", for: id }, box, h("span", { class: "featname" }, features.label(f.id))),
       f.on && f.available ? settingsLink(f) : null,

@@ -1,12 +1,16 @@
 """Is a USB device here, and may this user open it?
 
-Linux answers from sysfs and the permissions of the /dev nodes; without sysfs
-(Windows) nothing is found, and a Windows port supplies its own functions.
+Linux answers from sysfs and the permissions of the /dev nodes. Windows answers
+from hidapi's enumerate(): every interface of the Mountain devices is a HID one
+there, and hidapi opens shared, so there is no
+permission to miss.
 Moved out of gui.py, which keeps ``_check_usb_presence``, ``_device_nodes``,
 ``_device_access_denied`` and ``_describe_node`` as module-level names because
 tests patch them: the wrappers there look each other up at call time.
 """
 import os
+
+from core.platform import IS_WINDOWS
 
 SYSFS_USB = "/sys/bus/usb/devices"
 
@@ -86,7 +90,13 @@ def access_denied(vid, pid, nodes=None):
     whole time (issue #86).
 
     `nodes` is the function that lists the nodes (default device_nodes()).
+
+    Windows: always empty. hidapi opens shared and nothing is reserved for an
+    administrator; Mountain's own service holding the device is the system
+    check's job.
     """
+    if IS_WINDOWS:
+        return []
     denied = []
     for node in (nodes or device_nodes)(vid, pid):
         try:
@@ -103,7 +113,10 @@ def access_denied(vid, pid, nodes=None):
 def describe_node(path):
     """Owner, group and mode of a device node, for the log line that says we
     cannot open it. Without this a false report is indistinguishable from a
-    real one, and #86 was reported with an `ls` that contradicted us."""
+    real one, and #86 was reported with an `ls` that contradicted us.
+    Windows has no owner or mode to show: the path is the answer."""
+    if IS_WINDOWS:
+        return path
     try:
         import grp
         import pwd
@@ -124,7 +137,10 @@ def describe_node(path):
 def usb_present(vid, pid):
     """True if a USB device with this VID:PID is present.
     Reads /sys/bus/usb/devices/ directly: no subprocess, no forking.
+    Windows asks hidapi instead.
     """
+    if IS_WINDOWS:
+        return _hid_present(vid, pid)
     try:
         target_vid = f"{vid:04x}"
         target_pid = f"{pid:04x}"
@@ -141,4 +157,15 @@ def usb_present(vid, pid):
                 continue
         return False
     except OSError:
+        return False
+
+
+def _hid_present(vid, pid, module=None):
+    """True if hidapi lists a collection with this VID:PID (`module` is for tests)."""
+    from shared import hid_compat
+    try:
+        if module is None:
+            return bool(hid_compat.enumerate(vid, pid))
+        return bool(hid_compat.enumerate(vid, pid, module=module))
+    except Exception:
         return False

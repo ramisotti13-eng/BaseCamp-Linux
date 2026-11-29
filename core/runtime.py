@@ -9,6 +9,8 @@ an optional argument.
 import os
 import sys
 
+from core.platform import EXE_SUFFIX
+
 # The directory that holds gui.py and core/. In the source overlay of an
 # updated AppImage core/ travels beside gui.py, so this is right there too.
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,6 +41,33 @@ _CONTROLLERS = {
 }
 
 
+#: The tray helper's frozen program (tray_helper.py from source).
+TRAY_PROGRAM = "basecamp-tray"
+
+#: Every helper program a frozen build carries beside the application; the
+#: Windows build (packaging/windows/alpenglow.spec) makes one of each.
+HELPER_PROGRAMS = tuple(sorted({b for b, _s in _CONTROLLERS.values()})) + (TRAY_PROGRAM,)
+
+
+def helper_program(name, bin_dir=None):
+    """The path of a frozen helper program beside the frozen application: a
+    controller (basecamp-controller, makalu-controller, everest60-controller)
+    or the tray (basecamp-tray). The one place that knows how they are named
+    on disk: `name` plus EXE_SUFFIX (.exe on Windows), in `bin_dir`, which
+    defaults to BIN (the folder of the frozen application's program)."""
+    return os.path.join(BIN if bin_dir is None else bin_dir, name + EXE_SUFFIX)
+
+
+def tray_helper(frozen=None):
+    """The tray helper: its frozen program, or tray_helper.py from source
+    (started with interpreter()). `frozen` overrides FROZEN (a test)."""
+    if frozen is None:
+        frozen = FROZEN
+    if frozen:
+        return helper_program(TRAY_PROGRAM)
+    return os.path.join(HERE, "tray_helper.py")
+
+
 def interpreter():
     """A python that actually exists, or None.
 
@@ -64,5 +93,5 @@ def controller_cmd(device_id, *args, frozen=None):
         frozen = FROZEN
     binary, script = _CONTROLLERS.get(device_id, _CONTROLLERS["everest_max"])
     if frozen:
-        return [os.path.join(BIN, binary)] + list(args)
+        return [helper_program(binary)] + list(args)
     return [PYTHON, os.path.join(HERE, script)] + list(args)

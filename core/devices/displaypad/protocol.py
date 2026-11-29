@@ -20,6 +20,7 @@ test that replaces hid_compat.enumerate or open_path reaches this code too.
 """
 import time
 
+import core.hw as hw
 from shared import gc_guard, hid_compat
 
 HID_AVAILABLE = hid_compat.HID_AVAILABLE
@@ -71,16 +72,59 @@ PANEL_W = 800
 PANEL_H = 240
 
 #: Where key k (0-11, six per row) sits in panel pixels, as (left, top, w, h).
-#: APPROXIMATE, TO BE MEASURED: keys are 102 x 102 with the outer ones at the
-#: panel's edges, which gives a pitch of (800 - 102) / 5 = 139.6 px across and
-#: 240 - 102 = 138 px down (the first estimate across was ~137.6, which does
-#: not reach the right edge). This is the only place the geometry lives.
-KEY_PITCH_X = (PANEL_W - ICON_SIZE) / (KEYS_PER_ROW - 1)
+#: MEASURED on ren's pad (2026-11-29, tools/displaypad_geometry_check.py, a
+#: frame per key looked at through the keys): the row starts 12 px in and the
+#: keys are 135.2 px apart across, so the outer ones sit 10 px from the
+#: edges (12, 147, 282, 418, 553, 688); down they are 138 px apart, the rows
+#: at the top and bottom edges. The keys are slight lenses, so the last pixel
+#: at the outer edges is a matter of eye. This is the only place the
+#: geometry lives.
+KEY_LEFT_X = 12
+KEY_PITCH_X = 135.2
 KEY_PITCH_Y = PANEL_H - ICON_SIZE
 KEY_PANEL_RECTS = tuple(
-    (int(round((k % KEYS_PER_ROW) * KEY_PITCH_X)),
+    (KEY_LEFT_X + int(round((k % KEYS_PER_ROW) * KEY_PITCH_X)),
      int(round((k // KEYS_PER_ROW) * KEY_PITCH_Y)), ICON_SIZE, ICON_SIZE)
     for k in range(NUM_KEYS))
+
+
+#: How far a picture over several keys runs past the block's outer edges: the
+#: keys are lenses and show a little more than their 102 px window, and a
+#: picture that stopped exactly there left a black edge (ren saw it).
+AREA_BLEED = 12
+
+
+def keys_rect(keys, bleed=0):
+    """The panel rectangle (left, top, right, bottom; inclusive) over a block
+    of keys, the gaps between them included, `bleed` px more on every side
+    (kept in the panel), or None when `keys` (indexes 0-11) are not a whole
+    rectangle of the 6 x 2 grid."""
+    keys = sorted(set(int(k) for k in keys))
+    if not keys or any(not 0 <= k < NUM_KEYS for k in keys):
+        return None
+    cols = [k % KEYS_PER_ROW for k in keys]
+    rows = [k // KEYS_PER_ROW for k in keys]
+    c0, c1, r0, r1 = min(cols), max(cols), min(rows), max(rows)
+    want = sorted(r * KEYS_PER_ROW + c for r in range(r0, r1 + 1) for c in range(c0, c1 + 1))
+    if keys != want:
+        return None
+    first = KEY_PANEL_RECTS[r0 * KEYS_PER_ROW + c0]
+    last = KEY_PANEL_RECTS[r1 * KEYS_PER_ROW + c1]
+    return (max(0, first[0] - bleed), max(0, first[1] - bleed),
+            min(PANEL_W - 1, last[0] + last[2] - 1 + bleed),
+            min(PANEL_H - 1, last[1] + last[3] - 1 + bleed))
+
+
+def area_windows(keys, bleed=0):
+    """Where each key's window is inside the picture over a block (the one
+    keys_rect(keys, bleed) gives), as (x, y, w, h) in the picture, row by row,
+    or None when the keys are not a block. Text that must be read belongs
+    inside these; the gaps between them are hidden behind the pad's frame."""
+    rect = keys_rect(keys, bleed)
+    if rect is None:
+        return None
+    return [(KEY_PANEL_RECTS[k][0] - rect[0], KEY_PANEL_RECTS[k][1] - rect[1],
+             KEY_PANEL_RECTS[k][2], KEY_PANEL_RECTS[k][3]) for k in sorted(set(int(k) for k in keys))]
 
 
 def panel_header(left, top, right, bottom, save=False):
@@ -149,10 +193,11 @@ def open_command_interface():
 def find_on_bus():
     """The pad as pyusb sees it on the bus, or None. Used to tell "not
     plugged in" from "plugged in but interface 3 missing" (the usbhid
-    interface-order quirk, #36). None as well when pyusb is missing."""
-    if not PYUSB_AVAILABLE:
+    interface-order quirk, #36). None as well when pyusb is missing on Linux;
+    on Windows core.hw answers from hidapi and needs no libusb."""
+    if hw.KERNEL_DRIVER_STEPS and not PYUSB_AVAILABLE:
         return None
-    return usb.core.find(idVendor=VID, idProduct=PID)
+    return hw.find_usb(VID, PID)
 
 
 # ── USB helpers ───────────────────────────────────────────────────────────────
@@ -160,7 +205,7 @@ def find_on_bus():
 def open_interfaces():
     if not HID_AVAILABLE:
         raise RuntimeError("hidapi not installed (pip install hid)")
-    if not PYUSB_AVAILABLE:
+    if hw.KERNEL_DRIVER_STEPS and not PYUSB_AVAILABLE:
         raise RuntimeError("PyUSB not installed (pip install pyusb)")
     # Force GC so previous Device wrappers are fully freed before find() — prevents
     # libusb refcount assertion when old Python objects haven't been collected yet.
@@ -179,12 +224,13 @@ def open_interfaces():
         try:
             hid_dev = hid_compat.open_path(device_path)
             hid_dev.nonblocking = False
-            usb_dev = usb.core.find(idVendor=VID, idProduct=PID)
+            usb_dev = hw.find_usb(VID, PID)
             if usb_dev is None:
                 hid_dev.close()
                 raise RuntimeError("DisplayPad not found via PyUSB")
-            usb.util.claim_interface(usb_dev, 1)
-            init_handshake_ctrl(usb_dev)
+            hw.claim(usb_dev, 1)
+            if hw.KERNEL_DRIVER_STEPS:
+                init_handshake_ctrl(usb_dev)
             return usb_dev, hid_dev
         except Exception as e:
             last_err = e
@@ -323,11 +369,11 @@ def init_handshake_ctrl(usb_dev):
 
 def close_interfaces(usb_dev, hid_dev):
     try:
-        usb.util.release_interface(usb_dev, 1)
+        hw.release(usb_dev, 1)
     except Exception:
         pass
     try:
-        usb.util.dispose_resources(usb_dev)
+        hw.dispose(usb_dev)
     except Exception:
         pass
     try:
@@ -424,6 +470,13 @@ def upload_panel(usb_dev, hid_dev, left, top, right, bottom, bgr_bytes, key_even
     if len(bgr_bytes) != w * h * 3:
         raise ValueError("a %dx%d rectangle needs %d bytes, got %d"
                          % (w, h, w * h * 3, len(bgr_bytes)))
+    # The pad counts the pixels in 512-byte blocks (the header's block count).
+    # A rectangle whose bytes end inside a block left the pad waiting for the
+    # rest: it confirmed the write, then took the next write's first bytes as
+    # that rest and never took anything again until it was reset (measured
+    # 2026-11-29: a 400 x 240 write, then any write hung). The whole panel is
+    # 1125 blocks exactly, which is why it never showed before.
+    pad = (-len(bgr_bytes)) % 512
     hid_dev.write(b"\x00" + header)       # the report id first, as in IMG_MSG_TEMPLATE
     for _ in range(50):
         resp = hid_dev.read(64, timeout=200)
@@ -434,7 +487,7 @@ def upload_panel(usb_dev, hid_dev, left, top, right, bottom, bgr_bytes, key_even
             key_events.append(list(resp))
     else:
         raise RuntimeError("No ready response for the panel write")
-    data = bytes(bgr_bytes)
+    data = bytes(bgr_bytes) + bytes(pad)
     for i in range(0, len(data), CHUNK_SIZE):
         usb_dev.write(EP_DISPLAY, data[i:i + CHUNK_SIZE], timeout=2000)
     # The flash write takes ~5.7 s; wait up to 15 s for it (a key upload waits 2 s at most).

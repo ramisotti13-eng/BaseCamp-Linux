@@ -1,4 +1,4 @@
-// Home Assistant: the MQTT broker BaseCamp announces its entities on (core/homeassistant.py), the
+// Home Assistant: the MQTT broker the application announces its entities on (core/homeassistant.py), the
 // login, TLS and the topics, a connection test and the state. Only at the PC (homeassistant.config,
 // set_config and test are pc_only); the password comes back only as "<hidden>".
 import bc from "../bridge.js";

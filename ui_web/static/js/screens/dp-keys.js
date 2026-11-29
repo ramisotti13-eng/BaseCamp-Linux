@@ -10,6 +10,7 @@ import { openImageEditor } from "../image-editor.js";
 import { TEXT_FONTS_FALLBACK, textLayer, textButton } from "../key-text.js";
 import { takeEditRequest } from "../hold.js";
 import { FALLBACK_TYPES, parseTypes, typeLabel, actionForm } from "../key-action-form.js";
+import { copyKey, clip, onClip, pasteAction } from "../key-clipboard.js";
 
 const NUM_KEYS = 12;
 const MAIN_PAGE = 0;
@@ -167,6 +168,44 @@ export async function mount(el) {
 
   // ── key grid: the picture (drawing or photo) with a layer of buttons over it ─────────
   // S.padPhoto = {url, rects} when an imported photo with a known hotspot table is in use.
+
+  // Dragging a key onto another swaps them. Pointer events, not the browser's drag and drop: pywebview's Qt
+  // window takes the drag events for dropped files, so a drag inside the page never arrived there (ren, in
+  // the app; it worked in Chrome). A move under 6 px stays a click.
+  let dragJustEnded = false;
+  function keyDrag(e, from, layer) {
+    if (bc.remote || e.button !== 0) return;
+    const src = e.currentTarget, x0 = e.clientX, y0 = e.clientY;
+    let active = false, over = null;
+    const under = (ev) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const b = el && el.closest(".hs");
+      return b && layer.contains(b) && Number(b.dataset.idx) !== from ? b : null;
+    };
+    const move = (ev) => {
+      if (!active && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      if (!active) { active = true; layer.classList.add("dragging"); src.classList.add("dragsrc"); }
+      const b = under(ev);
+      if (b !== over) { if (over) over.classList.remove("droptarget"); over = b; if (over) over.classList.add("droptarget"); }
+    };
+    const done = (ev, drop) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      layer.classList.remove("dragging"); src.classList.remove("dragsrc");
+      if (over) over.classList.remove("droptarget");
+      if (!active) return;
+      dragJustEnded = true;                       // the click that follows the release is not a selection
+      setTimeout(() => { dragJustEnded = false; }, 0);
+      if (drop && over) swapKeys(from, Number(over.dataset.idx));
+    };
+    const up = (ev) => done(ev, true);
+    const cancel = (ev) => done(ev, false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  }
+
   function renderPad() {
     const focusIdx = padHost.contains(document.activeElement) ? document.activeElement.getAttribute("data-idx") : null;
     const photoMode = !!S.padPhoto;
@@ -196,8 +235,10 @@ export async function mount(el) {
       const btn = h("button", { type: "button", class: "hs" + (on ? " assigned" : "") + (sel ? " sel" : "") + (photoMode ? " onphoto" : ""),
         "data-idx": i, "aria-label": label, "aria-pressed": sel ? "true" : "false",
         style: `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${hh * 100}%`,
-        onclick: () => selectKey(i), oncontextmenu: (e) => { e.preventDefault(); selectKey(i); } },
-        h("span", { class: "face" }, h("img", { alt: "", hidden: true }),
+        onclick: () => { if (!dragJustEnded) selectKey(i); }, oncontextmenu: (e) => { e.preventDefault(); selectKey(i); },
+        // Drag a key onto another: they change places (displaypad.swap_keys); see keyDrag.
+        draggable: "false", onpointerdown: (e) => keyDrag(e, i, layer) },
+        h("span", { class: "face" }, h("img", { alt: "", hidden: true, draggable: "false" }),
           // A page key without a picture of its own gets the pad's folder sign (the core draws the
           // real one when that page comes up); other keys show their type, short.
           on && k.action.type === "page" ? h("span", { class: "lbl lblicon" }, icon("folder")) : on ? h("span", { class: "lbl" }, typ.slice(0, 9)) : null,
@@ -301,6 +342,48 @@ export async function mount(el) {
     renderPad(); renderInspector();
   }
 
+  async function swapKeys(a, b) {
+    if (S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
+    const r = await bc.call("displaypad.swap_keys", { a, b, page: S.view });
+    if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
+    toast(t("key_swapped", { a: a + 1, b: b + 1 }), "ok");
+    await loadKeys(S.view);
+    if (S.sel === a || S.sel === b) { S.sel = S.sel === a ? b : a; S.dirty = false; S.draft = makeDraft(keyOf(S.sel)); }
+    renderAll();
+  }
+
+  function copySelected(i) {
+    const k = keyOf(i);
+    copyKey({ kind: "dp", action: k.action, image: typeof k.image === "string" ? k.image : null, text: k.text });
+    toast(t("key_copied", { k: i + 1 }), "ok");
+  }
+
+  async function pasteOn(i) {
+    const c = clip();
+    const p = pasteAction(c, "dp");
+    if (p.error) return toast(t(p.error), "err");
+    if (S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
+    const a = p.action;
+    const params = { key: i, page: S.view, type: a.type || "none", action: a.action || "",
+      extra: Array.isArray(a.actions) ? a.actions : [], double: a.double || { type: "none", action: "" },
+      hold: a.hold || { type: "none", action: "" }, release: a.release || { type: "none", action: "" },
+      repeat: a.repeat || { every: 0 } };
+    if (a.type === "page") {
+      const pg = S.pages.find((x) => x.name === a.target || x.id === a.target || x.name === a.action);
+      if (!pg) return toast(t("key_clip_page_gone"), "err");
+      params.target = pg.id;
+    }
+    let r = await bc.call("displaypad.set_action", params);
+    if (r.ok && c.image) r = await bc.call("displaypad.set_image", { idx: i, path: c.image, page: S.view });
+    if (r.ok && c.kind === "dp") r = await bc.call("displaypad.set_key_text", { key: i, page: S.view, text: c.text || null });
+    if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
+    toast(t("key_pasted", { k: i + 1 }), "ok");
+    S.dirty = false;
+    await loadKeys(S.view);
+    S.draft = makeDraft(keyOf(i));
+    renderAll();
+  }
+
   async function clearKey(i) {
     if (!assigned(keyOf(i)) && typeof keyOf(i).image !== "string") return;
     const r = S.view === S.current
@@ -365,7 +448,7 @@ export async function mount(el) {
     const i = S.sel, d = S.draft, k = keyOf(i);
     const touch = () => { S.dirty = true; };
     // type, value, double press; the "also on press" chain stays as the core has it (no `extra`)
-    const form = actionForm({ types: S.types, value: d.action, pages: S.pages, onChange: () => { d.action = form.value(); touch(); },
+    const form = actionForm({ types: S.types, value: d.action, pages: S.pages, triggers: !bc.remote, onChange: () => { d.action = form.value(); touch(); },
       onPicture: (path) => { d.image = path; touch(); showThumb(); } });
 
     // picture
@@ -413,6 +496,7 @@ export async function mount(el) {
       const params = { key: i, page: S.view, type: av.type, action: av.action, hint: d.hint };
       if (av.target !== undefined) params.target = av.target;
       params.double = av.double;
+      if (av.hold) { params.hold = av.hold; params.release = av.release; params.repeat = av.repeat; }
       let r = await bc.call("displaypad.set_action", params);
       if (r.ok && d.image !== undefined) r = await bc.call("displaypad.set_image", { idx: i, path: d.image, page: S.view });
       apply.disabled = false;
@@ -428,7 +512,10 @@ export async function mount(el) {
     inspHost.append(h("div", { class: "inspector" },
       h("div", { class: "head" }, h("span", { class: "acc" }), h("h3", { class: "t h", style: "margin:0;font-weight:400" }, t("dp_key_title", { n: i + 1 })),
         // Apply beside "clear key" in the head: a row of its own under the fields needed scrolling.
-        h("div", { class: "headacts" }, h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key")), apply)),
+        h("div", { class: "headacts" },
+          h("button", { class: "btn", type: "button", title: t("key_copy_title"), onclick: () => copySelected(i) }, t("key_copy")),
+          h("button", { class: "btn", type: "button", title: t("key_paste_title"), disabled: !clip(), onclick: () => pasteOn(i) }, t("key_paste")),
+          h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key")), apply)),
       h("div", { class: "grid2" },
         form.el,
         h("div", { class: "wide" }, h("label", { class: "lab", for: "ins-hint" }, t("dp_insp_hint")), hintIn),

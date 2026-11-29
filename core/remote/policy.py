@@ -73,9 +73,9 @@ PADS = frozenset(
     _names("displaypad.", "action_types clear_fullscreen clear_key create_page delete_page "
            "fonts keys library list_pages page_references power press_key "
            "preview_lock_screen rename_page set_action set_auto_off set_brightness "
-           "set_debounce set_fullscreen set_image set_key_text set_lock_screen "
+           "set_debounce set_fullscreen set_image set_key_text set_lock_screen set_screensaver "
            "set_min_frame_ms set_page_timeout set_rotation set_startup_picture "
-           "startup_logo status switch_page")
+           "startup_logo status swap_keys switch_page")
     + _names("vpads.", "list templates create rename delete set_grid keys set_key clear_key press "
              "switch_page create_page rename_page delete_page export_pad import_inspect "
              "import_pad")
@@ -93,6 +93,8 @@ PADS = frozenset(
     # Scenes: pressing one is a pad's job; the names are for the key's menu and
     # the quick page. Editing scenes and the schedule is the menu class.
     + ["scenes.names", "scenes.apply"]
+    # The sound outputs a "Sound output" key can choose (their names only).
+    + ["audiokeys.outputs"]
     # The tablet dashboard (B8): its layout holds no secrets.
     + _names("dashboard.", "get set open close snapshot media_control")
     # What the interface's frame and the pad pictures need.
@@ -135,6 +137,8 @@ MENU = frozenset(
     + _names("obs.", "config connect disconnect execute")
     + _names("openrgb.", "get set test")
     + _names("plugins.", "list status")
+    # A plugin's own page (core/plugin_pages.py): what the PC shows under Settings > Plugins.
+    + _names("plugins.", "page page_event")
     + _names("profiles.", "activate create delete duplicate export import list rename "
              "reset set_game_mode set_picture set_program")
     + _names("settings.", "get interface set_autostart set_splash")
@@ -164,8 +168,10 @@ PC_ONLY = frozenset(
              "load_profile delete_profile profiles")
     # The PC window's size: nothing a phone has.
     + ["settings.set_remember_window"]
-    # Installing programs and the udev rule: a phone must never install software.
-    + _names("system.", "check install install_udev_rule setup_daemon dismiss reset_dismissed")
+    # Installing programs and the udev rule: a phone must never install software
+    # (nor stop or start Mountain's service on Windows).
+    + _names("system.", "check install install_udev_rule setup_daemon dismiss reset_dismissed "
+             "mountain_stop mountain_restore")
     # The Makalu Max read-out talks to the mouse; sending opens the PC's mail
     # program or browser.
     + _names("makalu.", "max_probe max_probe_state max_probe_preview max_probe_hide")
@@ -200,7 +206,8 @@ READS = frozenset(
        "i18n.strings", "i18n.languages", "devices.state", "settings.saved_colors",
        "settings.get", "settings.interface", "plugins.list", "plugins.status",
        "profiles.list", "profiles.names", "openrgb.get", "openrgb.inventory",
-       "scenes.names", "scenes.list", "homeassistant.state", "features.get"]
+       "scenes.names", "scenes.list", "homeassistant.state", "features.get",
+       "audiokeys.outputs"]
     + _names("device_images.", "status find job")
     + _names("icon_packs.", "status job")
     + _names("images.", "preview info targets")
@@ -229,6 +236,7 @@ PATH_PARAMS = {
     "displaypad.set_fullscreen": {"path": _PIC},
     "displaypad.set_startup_picture": {"path": _PIC},
     "displaypad.set_lock_screen": {"picture": _PIC},
+    "displaypad.set_screensaver": {"picture": _PIC},
     "displaypad.preview_lock_screen": {"picture": _PIC},
     "vpads.set_key": {"image": _PIC},
     "images.prepare": {"path": _PIC},
@@ -258,6 +266,7 @@ ADOPT_PARAMS = {
     "displaypad.set_fullscreen": "path",
     "displaypad.set_startup_picture": "path",
     "displaypad.set_lock_screen": "picture",
+    "displaypad.set_screensaver": "picture",
 }
 #: Parameters whose name sounds like a file but that are not one the core
 #: reads or writes from a phone's word (tools/test_remote_classes.py).
@@ -282,7 +291,8 @@ SAFE_TYPES = frozenset(t for t in list(ACTION_TYPES) + ["back", "none"]
 #: other step type is taken to be able to.
 MACRO_SAFE_STEPS = frozenset(("key_down", "key_up", "key_tap", "delay", "text",
                               "mouse_click", "mouse_move", "mouse_path", "mouse_scroll",
-                              "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene"))
+                              "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene",
+                              "audio_output", "media"))
 #: Everest Max binding functions that run no command line
 #: (core/devices/everest_max/keybindings.py: "app", "shell" and plugin types
 #: are commands; "os" runs only fixed ones).
@@ -391,7 +401,8 @@ def status_pictures(action, _depth=0):
                         out.append(v)
     for chain in ("actions", "extra"):
         out += status_pictures(action.get(chain), _depth + 1)
-    out += status_pictures(action.get("double"), _depth + 1)
+    for sub in ("double", "hold", "release"):
+        out += status_pictures(action.get(sub), _depth + 1)
     if t == "set_key":
         target = _set_key_target(action.get("action"))
         if target is not None:
@@ -425,7 +436,8 @@ def set_key_status_pictures(action, _depth=0):
         return out
     for chain in ("actions", "extra"):
         out += set_key_status_pictures(action.get(chain), _depth + 1)
-    out += set_key_status_pictures(action.get("double"), _depth + 1)
+    for sub in ("double", "hold", "release"):
+        out += set_key_status_pictures(action.get(sub), _depth + 1)
     if action.get("type") == "set_key":
         target = _set_key_target(action.get("action"))
         if target is not None:
@@ -437,8 +449,8 @@ def set_key_status_pictures(action, _depth=0):
 def has_shell(action, _depth=0):
     """True when `action` (an action dict, or a list of them) would set or
     run a command anywhere (see command_type): its type, its `actions`
-    (or `extra`) chain, its `double` press, or the action a `set_key`
-    writes."""
+    (or `extra`) chain, its `double` press, its `hold` and `release`
+    actions, or the action a `set_key` writes."""
     if _depth > _MAX_DEPTH:
         return True
     if isinstance(action, (list, tuple)):
@@ -451,8 +463,9 @@ def has_shell(action, _depth=0):
     for chain in ("actions", "extra"):
         if has_shell(action.get(chain), _depth + 1):
             return True
-    if has_shell(action.get("double"), _depth + 1):
-        return True
+    for sub in ("double", "hold", "release"):
+        if has_shell(action.get(sub), _depth + 1):
+            return True
     if t == "set_key":
         target = _set_key_target(action.get("action"))
         if target is not None and has_shell(target, _depth + 1):
@@ -578,7 +591,8 @@ def _action_of(cmd, params):
     """The action a set command would store, in the stored shape."""
     if cmd == "displaypad.set_action":
         return {"type": params.get("type", "none"), "action": params.get("action", ""),
-                "actions": params.get("extra"), "double": params.get("double")}
+                "actions": params.get("extra"), "double": params.get("double"),
+                "hold": params.get("hold"), "release": params.get("release")}
     return params.get("action")
 
 

@@ -1,13 +1,32 @@
 # Changelog
 
+## [4.1.0] - 2026-11-29
+
+New things for the DisplayPad and its keys, and pages for plugins in the window. I tested them on Nobara (KDE Plasma on Wayland) with a DisplayPad; the Windows version of 4.1.0 was built but its new parts were not tried on a Windows PC when this was written.
+
+- **A "Media" key action.** Play / pause, next track, previous track, louder, quieter and mute, picked from a list: no key names to type any more. Play / pause and the track keys go straight to the player that is playing (a video in the browser, Spotify, any MPRIS player; on Windows the system's media session), so they work on Wayland too, where a simulated media key often reaches nobody. Louder and quieter change the default output in 5 % steps and repeat while the key is held, like a keyboard's volume key. On the DisplayPad, the MacroPad and virtual pads.
+- **A "Sound output" key action (Linux).** Switch the sound to one output, or to the next of several (headset, speakers, HDMI); what is playing moves along. Not on Windows yet: the key says so there.
+- **DisplayPad keys: hold, let go, repeat.** A key can have a second action for a long press (its time is yours), one for letting go (push to talk: mute on press, unmute on release), and can repeat while it is held.
+- **Copy, paste and swap keys.** The key editor has Copy and Paste (also between the DisplayPad and a virtual pad), and dragging a key onto another on the DisplayPad screen swaps the two: action, picture and text.
+- **DisplayPad screensaver.** After a while without a key press, a picture or a GIF over the whole pad; the next press brings the keys back and does nothing else. Under DisplayPad > Settings, off by default.
+- **Smoother fullscreen GIFs.** A GIF over the whole pad now plays at its own speed and sends only what changed between frames; frames are skipped when the pad cannot keep up, instead of everything slowing down. The pad has no double buffer, so fast movement can still tear a little.
+- **Pictures over several keys, and Now Playing on a block of keys.** Put Now Playing on keys that form a rectangle (2x2, 2x4, a row ...) and the cover and the track span them, the gaps between the keys included. A wide block gets the cover on the left and the title (scrolling when it is long), artist, a progress bar and the time on the right. Under Settings > Plugins > Now Playing: the cover filled or shown whole, and how many columns it takes. Plugins can do the same (`push_displaypad_area`, see `docs/PLUGINS.md`).
+- **Plugin pages.** A plugin can show a page under Settings > Plugins without a toolkit of its own: text, pictures, progress, buttons, switches, sliders, lists (`page()` and `on_page()`, see `docs/PLUGINS.md`). Now Playing has one (cover, track, play / pause, mute, volume).
+
+Fixes:
+
+- DisplayPad: the pad could hang until it was unplugged after a write of part of its panel whose size was not a whole number of 512-byte blocks; every write is now padded to whole blocks.
+- DisplayPad: where the keys sit in the panel is measured on the pad now (12 px in, 135.2 px apart), so pictures over several keys and fullscreen pictures line up with the key windows.
+- Now Playing: covers from browsers installed as Flatpak (their picture is in the Flatpak's own /tmp) show now, and moving the mouse over other videos in YouTube's list no longer switches the shown track to the hovered video.
+
 ## [4.0.1] - 2026-11-29
 
-**A Windows version.** The same app now runs on Windows 10 and 11, as a replacement for Mountain's Base Camp; there it is called **Alpenglow** (a setup and a portable zip, both unsigned). It drives the devices through the drivers Windows has; key actions, text and macros, volume and mute, now playing and the Spotify keys, music lighting, lock and sleep work there too. Settings > System can stop Mountain's Base Camp (its service is set to manual start) and give it back. Tested on one Windows 11 PC with an Everest Max, a Makalu 67 and a DisplayPad; the Everest 60, the MacroPad and the Makalu Max were not tested on Windows. Its source is the branch `windows`; the Linux AppImage is built from `main`, which has only the fixes below.
+**A Windows version.** The same app now runs on Windows 10 and 11, as a replacement for Mountain's Base Camp; there it is called **Alpenglow** (a setup and a portable zip, both unsigned). It drives the devices through the drivers Windows has; key actions, text and macros, volume and mute, now playing and the Spotify keys, music lighting, lock and sleep work there too. Settings > System can stop Mountain's Base Camp (its service is set to manual start) and give it back. Tested on one Windows 11 PC with an Everest Max, a Makalu 67 and a DisplayPad; the Everest 60, the MacroPad and the Makalu Max were not tested on Windows.
 
-Four fixes:
+Fixes, on Linux too:
 
-- After you changed keys while a GIF key was playing, the pad could stop taking any further key change: the keys stayed as they were and the app reported the pad as idle, until the animation was stopped. A late "upload finished" from the previous upload ended the state of the next one.
-- A change made while a page was being sent to the pad (a key's text, picture or label, the rotation) could stay old on the pad; on a page with a GIF key a rotation change or a saved key label was never sent. Such changes now always send the page again.
+- After you changed keys while a GIF key was playing, the pad could stop taking any further key change: the keys stayed as they were and the app reported the pad as idle, until the animation was stopped.
+- A change made while a page was being sent to the pad (a key's text, picture or label, the rotation) could stay old on the pad; on a page with a GIF key a rotation change or a saved key label was never sent.
 - Plugins: after a plugin update the badge on Plugins under the gear stayed at 1 until the next update check, although the list already showed the new version (#118).
 - The home page could say "No device is plugged in" after a start although the devices worked, until one was plugged in again: the first device scan could finish while the page was still asking for the device list, and its result was lost (#119).
 

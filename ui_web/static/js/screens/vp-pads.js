@@ -20,6 +20,7 @@ import { padGrid, GRID_COLS } from "../pad-grid.js";
 import { pickFromLibrary } from "../library-picker.js";
 import { TEXT_DEFAULT, TEXT_FONTS_FALLBACK, textLayer, textButton } from "../key-text.js";
 import { FALLBACK_TYPES, parseTypes, typeLabel, actionForm } from "../key-action-form.js";
+import { copyKey, clip, pasteAction } from "../key-clipboard.js";
 import * as features from "../features.js";
 import { takeEditRequest } from "../hold.js";
 
@@ -547,12 +548,36 @@ export async function mount(el) {
 
     inspHost.append(h("div", { class: "inspector" },
       h("div", { class: "head" }, h("span", { class: "acc" }), h("h3", { class: "t h", style: "margin:0;font-weight:400" }, t("dp_key_title", { n })),
-        h("div", { class: "headacts" }, h("button", { class: "btn", type: "button", onclick: () => clearKey(i, page) }, t("dp_clear_key")), apply)),
+        h("div", { class: "headacts" },
+          h("button", { class: "btn", type: "button", title: t("key_copy_title"), onclick: () => {
+            const k = keyOf(i);
+            copyKey({ kind: "vpad", action: k.action, image: k.image || null, text: { text: k.text || "", text_style: k.text_style || {} } });
+            toast(t("key_copied", { k: n }), "ok");
+          } }, t("key_copy")),
+          h("button", { class: "btn", type: "button", title: t("key_paste_title"), disabled: !clip(), onclick: () => pasteVpad(i, page, n) }, t("key_paste")),
+          h("button", { class: "btn", type: "button", onclick: () => clearKey(i, page) }, t("dp_clear_key")), apply)),
       h("div", { class: "grid2" },
         form.el,
         h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")),
           h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), pickBtn, libBtn, clrBtn)))));
     showThumb();
+  }
+
+  async function pasteVpad(i, page, n) {
+    const c = clip();
+    const p = pasteAction(c, "vpad");
+    if (p.error) return toast(t(p.error), "err");
+    if (S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
+    const params = { pad: S.sel, key: i, page, action: padAction(p.action) };
+    if (c.image) params.image = c.image;
+    if (c.kind === "vpad" && c.text) { params.text = c.text.text || ""; params.text_style = c.text.text_style || {}; }
+    const r = await bc.call("vpads.set_key", params);
+    if (!r.ok) return fail(r);
+    toast(t("key_pasted", { k: n }), "ok");
+    S.dirty = false;
+    await loadPad();
+    if (S.key === i) S.draft = makeDraft(keyOf(i));
+    renderMain();
   }
 
   async function clearKey(i, page) {

@@ -5,8 +5,12 @@ level to the keyboard's wheel display over `11 83`, and the Everest panel,
 which mirrors what the keyboard is being sent. Both reach it through its 3.x
 name, shared/volume.py.
 
-This is the Linux implementation (wpctl or pactl). A Windows port answers
-system_volume() and start_watch() from the Core Audio API instead.
+This is the Linux implementation (wpctl or pactl). On Windows
+system_volume(), start_watch() and stop_watch() are answered from Core Audio
+(core/platform/audio_win.py), and mixer() hands out its Mixer: the mute of
+the default microphone and speaker (status keys) and the apps' own volume
+(Spotify keys). On Linux mixer() is None and those callers run wpctl or
+pactl themselves.
 
 The default sink is re-resolved on every read, so switching output device is
 followed with no extra work. `wpctl` is used where WirePlumber runs and `pactl`
@@ -23,7 +27,7 @@ Any staleness in the cached value is pushed *over* the level the firmware just
 set from a wheel turn, so the display visibly snaps back to the old number
 until the next poll. `pactl subscribe` makes the update immediate instead of
 merely frequent. If it is unavailable the code falls back to a rate-limited
-poll, which still works — it just flickers on wheel turns.
+poll, which still works: it just flickers on wheel turns.
 """
 import ctypes
 import re
@@ -32,6 +36,7 @@ import subprocess
 import threading
 import time
 
+from core.platform import IS_WINDOWS
 from core.platform.launcher import clean_child_env
 
 POLL_INTERVAL = 0.5          # fallback only, when the watcher is not running
@@ -216,6 +221,9 @@ def start_watch():
     may be in the same process.
     """
     global _watcher, _level
+    if IS_WINDOWS:
+        _start_watch_win()
+        return
     seed = _read()                        # before the lock: this forks a process
     with _lock:
         if seed is not None:
@@ -236,15 +244,66 @@ def system_volume():
     variable read, and without it the poll is rate limited.
     """
     global _level, _last_poll
-    if _watcher is not None and _watcher.is_alive():
+    if _watching():
         with _lock:
             return _level
     now = time.monotonic()
     if now - _last_poll >= POLL_INTERVAL:
         _last_poll = now
-        value = _read()
+        value = _read_now()
         if value is not None:             # a failed read keeps the last good
             with _lock:                   # level rather than blanking the
                 _level = value            # display
     with _lock:
         return _level
+
+
+def stop_watch():
+    """Stop following volume changes (Windows: the Core Audio callbacks,
+    with a bounded wait). On Linux the `pactl subscribe` watcher ends with
+    the process, so this does nothing there."""
+    if IS_WINDOWS:
+        from core.platform import audio_win
+        audio_win.stop_watch()
+
+
+def mixer():
+    """The system's mixer API for the mute of the default microphone and
+    speaker and for one app's own volume (audio_win.Mixer), or None where
+    the callers run wpctl and pactl themselves (Linux)."""
+    if IS_WINDOWS:
+        from core.platform import audio_win
+        return audio_win.MIXER
+    return None
+
+
+def _watching():
+    if IS_WINDOWS:
+        from core.platform import audio_win
+        return audio_win.watching()
+    return _watcher is not None and _watcher.is_alive()
+
+
+def _read_now():
+    """One reading of the level from this system's mixer."""
+    if IS_WINDOWS:
+        from core.platform import audio_win
+        return audio_win.system_level()
+    return _read()
+
+
+def _set_level(value):
+    """The Windows watcher's report (on its COM thread)."""
+    global _level
+    with _lock:
+        _level = value
+
+
+def _start_watch_win():
+    from core.platform import audio_win
+    if audio_win.watching():
+        return
+    seed = audio_win.system_level()
+    if seed is not None:
+        _set_level(seed)
+    audio_win.start_watch(_set_level)

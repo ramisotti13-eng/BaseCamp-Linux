@@ -49,8 +49,9 @@ from core.devices import keyboard_layouts
 from core.devices.everest_max import keybindings as KB, keymacro, layout, protocol as P
 from core.devices.everest_max import geometry, ledstream
 from core.devices.everest_max.backend import ControllerBackend, close_stdin, wait_for_exit
-from core.devices.everest_max.keytrigger import EvdevTrigger
+from core.platform import readers
 from core.devices.everest_max.metrics import MeterSampler, watch_volume
+from core.platform.procstop import request_stop
 
 log = logging.getLogger("basecamp.core.everest_max")
 
@@ -168,7 +169,7 @@ class EverestMaxService(PresetCommands, Service):
         self._keymap_job = None          # that job's id while it is queued
         #: Makes the software trigger (keytrigger.KeyTrigger); a test or the
         #: demo hands in its own.
-        self.key_trigger_factory = EvdevTrigger
+        self.key_trigger_factory = readers.key_trigger_factory()
         self._trigger = None
         self._trigger_lock = threading.Lock()
         # True after a per-key write went through, False after an effect, None
@@ -238,7 +239,7 @@ class EverestMaxService(PresetCommands, Service):
                 continue
             try:
                 if proc.poll() is None:
-                    proc.terminate()
+                    request_stop(proc)
             except Exception:
                 pass
         if worker is not None and worker is not threading.current_thread():
@@ -2762,7 +2763,7 @@ class EverestMaxService(PresetCommands, Service):
         fresh = False
         if proc is not None and not died:
             try:
-                proc.terminate()
+                request_stop(proc)
             except Exception:
                 pass
             fresh = True
@@ -2818,7 +2819,7 @@ class EverestMaxService(PresetCommands, Service):
             if proc is not None:
                 try:
                     if proc.poll() is None:
-                        proc.terminate()
+                        request_stop(proc)
                 except Exception:
                     pass
                 self._publish_monitor()
@@ -2890,12 +2891,12 @@ class EverestMaxService(PresetCommands, Service):
     @staticmethod
     def _let_streamer_go(proc):
         """Close the stream process's stdin: it sends what waits and ends
-        (wait_for_exit kills it if it does not). Without a stdin: terminate."""
+        (wait_for_exit kills it if it does not). Without a stdin: a stop request."""
         if getattr(proc, "stdin", None) is not None:
             close_stdin(proc)
             return
         try:
-            proc.terminate()
+            request_stop(proc)
         except Exception:
             pass
 

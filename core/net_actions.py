@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from core import mqtt_publish
+from core import brand, mqtt_publish
 
 HIDDEN = "<hidden>"
 NET_TYPES = ("http", "mqtt")
@@ -125,7 +125,7 @@ def _run_http(a, timeout):
     body = a["body"].encode("utf-8") if a["body"] else None
     names = {n.lower() for n, _v in a["headers"]}
     req = urllib.request.Request(a["url"], data=body, method=a["method"])
-    req.add_header("User-Agent", "BaseCamp-Linux")
+    req.add_header("User-Agent", brand.USER_AGENT)
     if body is not None and "content-type" not in names:
         looks_json = a["body"].lstrip()[:1] in ("{", "[")
         req.add_header("Content-Type", "application/json; charset=utf-8" if looks_json
@@ -239,8 +239,9 @@ def keep_secrets(new, old):
     old = old if isinstance(old, dict) else {}
     out = _keep_one(new, old)
     out = dict(out)
-    if isinstance(out.get("double"), dict):
-        out["double"] = _keep_one(out["double"], old.get("double"))
+    for sub in ("double", "hold", "release"):
+        if isinstance(out.get(sub), dict):
+            out[sub] = _keep_one(out[sub], old.get(sub))
     for chain in ("actions", "extra"):
         steps = out.get(chain)
         if isinstance(steps, list):
@@ -280,8 +281,9 @@ def blank_secrets(action):
         return dict(a, action=json.dumps(d, ensure_ascii=False))
 
     out = dict(one(action))
-    if isinstance(out.get("double"), dict):
-        out["double"] = one(out["double"])
+    for sub in ("double", "hold", "release"):
+        if isinstance(out.get(sub), dict):
+            out[sub] = one(out[sub])
     for chain in ("actions", "extra"):
         if isinstance(out.get(chain), list):
             out[chain] = [one(s) if isinstance(s, dict) else s for s in out[chain]]

@@ -13,8 +13,8 @@ needs:
 On Linux that is xdotool (X11, and XWayland) or ydotool (Wayland, through
 uinput), whichever is installed, xdotool first. The tool is looked up on
 every call rather than once, so installing one while the application runs
-takes effect at once. A Windows port adds an injector on SendInput and
-returns it from injector(); nothing that calls this module changes.
+takes effect at once. On Windows the injector is SendInput (input_win.py),
+returned from injector() the same way; nothing that calls this module changes.
 
 Under sudo the tools run as the invoking user (see launcher.user_env), since
 root's X authority is not the desktop's.
@@ -23,7 +23,7 @@ import os
 import shutil
 import subprocess
 
-from core.platform import launcher
+from core.platform import IS_WINDOWS, launcher
 
 # Friendly key name -> xdotool keysym
 KEY_MAP = {
@@ -252,8 +252,12 @@ def detect_session():
 
 def find_tool():
     """Find the best available input automation tool.
-    Returns ('xdotool', path) or ('ydotool', path) or (None, None).
+    Returns ('xdotool', path) or ('ydotool', path) or (None, None); on Windows
+    ('sendinput', 'user32') when SendInput can be loaded.
     """
+    if IS_WINDOWS:
+        from core.platform import input_win
+        return ("sendinput", "user32") if input_win.available() else (None, None)
     for tool in ("xdotool", "ydotool"):
         path = shutil.which(tool)
         if path:
@@ -394,6 +398,9 @@ _INJECTORS = {"xdotool": XdotoolInjector, "ydotool": YdotoolInjector}
 
 def injector_for(tool):
     """The injector for a tool name, or None for an unknown one."""
+    if tool == "sendinput":
+        from core.platform import input_win
+        return input_win.SendInputInjector()
     cls = _INJECTORS.get(tool)
     return cls() if cls else None
 
@@ -431,9 +438,13 @@ def simulate_text(text):
 
 def cursor_pos():
     """Get current mouse position. Returns (x, y) or None.
-    Tries xdotool first (fastest), then python-xlib.
+    Tries xdotool first (fastest), then python-xlib; GetCursorPos on Windows.
     Note: on pure Wayland these only work over XWayland when the cursor
     is over an X11 window."""
+    if IS_WINDOWS:
+        from core.platform import input_win
+        return input_win.cursor_pos()
+
     # Method 1: xdotool
     out = run_tool_output("xdotool", "getmouselocation")
     if out:
@@ -456,8 +467,20 @@ def cursor_pos():
     return None
 
 
+def native_lock_reader():
+    """fn(kind) -> True / False / None for "caps_lock" and "num_lock" where the
+    system reads the lock state itself (GetKeyState on Windows), else None
+    (Linux reads the keyboard LEDs; see core/status_keys.read_led)."""
+    if not IS_WINDOWS:
+        return None
+    from core.platform import input_win
+    return input_win.lock_state
+
+
 def tools_status():
     """(tool name or None, session type) for a "macros need xdotool" hint."""
+    if IS_WINDOWS:
+        return find_tool()[0], "windows"
     session = detect_session()
     tool, _ = find_tool()
     return tool, session

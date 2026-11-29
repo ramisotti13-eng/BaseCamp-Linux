@@ -35,6 +35,7 @@ from shared.config import (
     _load_displaypad_page_timeouts, _save_displaypad_page_timeouts,
     _load_displaypad_page_names, _save_displaypad_page_names,
     _create_displaypad_page, _rename_displaypad_page, _delete_displaypad_page,
+    _load_displaypad_page_hints, _save_displaypad_page_hints,
 )
 from core.devices.displaypad import images as dpi
 from core.devices.displaypad.actions import LIVE_TYPES
@@ -192,6 +193,49 @@ class PageModel:
         if isinstance(d, dict) and d.get("type", "none") not in ("none", ""):
             return d
         return None
+
+    # ── Hold, release, repeat (plan beyond K2, phase 1 item 2) ───────────────
+    HOLD_MS_DEFAULT = 500
+    HOLD_MS_RANGE = (250, 3000)
+    REPEAT_MS_RANGE = (50, 2000)
+
+    def get_hold_action(self, idx):
+        """The 'hold' action dict for button idx on the current page (with
+        "ms", clamped), or None: held that long, the key runs it instead of
+        its press."""
+        d = self.get_action_dict(idx).get("hold")
+        if isinstance(d, dict) and d.get("type", "none") not in ("none", ""):
+            out = dict(d)
+            lo, hi = self.HOLD_MS_RANGE
+            try:
+                ms = int(d.get("ms") or self.HOLD_MS_DEFAULT)
+            except (TypeError, ValueError):
+                ms = self.HOLD_MS_DEFAULT
+            out["ms"] = max(lo, min(hi, ms))
+            return out
+        return None
+
+    def get_release_action(self, idx):
+        """The 'release' action dict for button idx, or None: it runs when
+        the key is let go."""
+        d = self.get_action_dict(idx).get("release")
+        if isinstance(d, dict) and d.get("type", "none") not in ("none", ""):
+            return d
+        return None
+
+    def get_repeat_ms(self, idx):
+        """How often the press repeats while the key is held, or None."""
+        d = self.get_action_dict(idx).get("repeat")
+        if not isinstance(d, dict):
+            return None
+        try:
+            ms = int(d.get("every") or 0)
+        except (TypeError, ValueError):
+            return None
+        if ms <= 0:
+            return None
+        lo, hi = self.REPEAT_MS_RANGE
+        return max(lo, min(hi, ms))
 
     def is_double_key(self, k):
         """Cheap check used by the key listener to pick a per-key debounce: a
@@ -742,7 +786,8 @@ class PageModel:
     # ── Saving a key ──────────────────────────────────────────────────────────
 
     def save_page_action(self, page, idx, btype, action, extra=None,
-                         target=None, icon=None, double=None):
+                         target=None, icon=None, double=None, hold=None,
+                         release=None, repeat=None):
         """Save one button's action and persist it.
 
         `extra`  — optional secondary "also on press" chain (issue #16/#17);
@@ -753,6 +798,10 @@ class PageModel:
         `double` — optional double-click action dict (issue #47). None preserves
                    any existing one (so runtime set_key edits don't wipe it); a
                    dict sets it; a dict with type 'none' clears it.
+        `hold`, `release` — the same for the action held long ({type, action,
+                   ms}) and the one on letting go ({type, action}).
+        `repeat` — {"every": ms} repeats the press while the key is held;
+                   {"every": 0} clears it; None preserves.
 
         The editor always switches to the page being edited first, so
         `page == current_page` and `images` is this page's live map. Returns
@@ -778,6 +827,21 @@ class PageModel:
                 entry["double"] = od
         elif isinstance(double, dict) and double.get("type", "none") not in ("none", ""):
             entry["double"] = double
+        # Hold and release (dicts like double), repeat ({"every": ms}).
+        for name, given in (("hold", hold), ("release", release)):
+            if given is None:
+                od = old.get(name)
+                if isinstance(od, dict) and od.get("type", "none") not in ("none", ""):
+                    entry[name] = od
+            elif isinstance(given, dict) and given.get("type", "none") not in ("none", ""):
+                entry[name] = dict(given)
+        if repeat is None:
+            if isinstance(old.get("repeat"), dict) and old["repeat"].get("every"):
+                entry["repeat"] = old["repeat"]
+        elif isinstance(repeat, dict) and repeat.get("every"):
+            entry["repeat"] = {"every": int(repeat["every"])}
+        if "hold" in entry and "repeat" in entry:
+            del entry["repeat"]          # held long means the hold action, not repeats
 
         # ── 'page' action: resolve/allocate target + custom icon ──────────────
         if btype == "page":
@@ -860,6 +924,54 @@ class PageModel:
         else:
             self.save_sub_pages()
         return SaveResult(is_current, label_drawn)
+
+    def swap_keys(self, page, a, b):
+        """Two keys of `page` change places: their actions (with the text
+        over the picture, the double press and the rest), their pictures (the
+        icons they carry, never a plugin's frame) and their hints. Stored the
+        way save_page_action stores. Returns a SaveResult."""
+        is_current = (page == self.current_page)
+        if a == b:
+            return SaveResult(is_current, False)
+        actions = self.page_actions.setdefault(page, [dict(x) for x in DEFAULT_ACTIONS])
+        while len(actions) <= max(a, b):
+            actions.append({"type": "none", "action": ""})
+        imgs = self.images if is_current else self.page_images.setdefault(page, {})
+        icons = self.icons_restored(page, imgs)
+        ia, ib = icons.get(str(a)), icons.get(str(b))
+        actions[a], actions[b] = actions[b], actions[a]
+        for idx, icon in ((a, ib), (b, ia)):
+            imgs[str(idx)] = icon or self.blank_icon
+            self.take_key_back(page, idx)
+            if is_current:
+                self.fullscreen_group.discard(idx)
+                path = imgs[str(idx)]
+                frames = (dpi.load_gif_frames(path, self.key_text(page, idx))
+                          if path and path.lower().endswith(".gif") and os.path.exists(path) else None)
+                if frames:
+                    self.gif_frames[idx] = frames
+                else:
+                    self.gif_frames.pop(idx, None)
+        try:
+            hints = _load_displaypad_page_hints(page)["keys"]
+            ha, hb = hints.pop(str(a), None), hints.pop(str(b), None)
+            if hb:
+                hints[str(a)] = hb
+            if ha:
+                hints[str(b)] = ha
+            if ha or hb:
+                _save_displaypad_page_hints(page, keys=hints)
+        except Exception:
+            pass
+        if is_current:
+            self.sync_live_images(page)
+        if page == 0:
+            _save_displaypad_actions(actions)
+            _save_displaypad_buttons(
+                self.persistable_images(0, self.page_images.get(0, {})))
+        else:
+            self.save_sub_pages()
+        return SaveResult(is_current, False)
 
     # ── Plugin frames are not key icons ───────────────────────────────────────
     # A plugin paints a key by writing its frame straight into the live image

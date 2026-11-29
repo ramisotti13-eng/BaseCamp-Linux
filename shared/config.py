@@ -1,11 +1,12 @@
-"""Shared configuration paths and load/save helpers for BaseCamp Linux."""
+"""Shared configuration paths and load/save helpers for Alpenglow (core/brand.py)."""
 import os
 import re
 import sys
 import json
 from PIL import Image
 
-from core.platform import paths as _paths, user as _user
+from core import brand as _brand
+from core.platform import autostart as _autostart, paths as _paths, user as _user
 
 
 def shipped_path(name):
@@ -53,7 +54,7 @@ def _warn_json(path, exc):
     if path in _JSON_WARNED_MTIMES and _JSON_WARNED_MTIMES[path] == mtime:
         return
     _JSON_WARNED_MTIMES[path] = mtime
-    print(f"[BaseCamp] warning: failed to parse JSON config '{path}': "
+    print(f"[{_brand.NAME}] warning: failed to parse JSON config '{path}': "
           f"{type(exc).__name__}: {exc}", file=sys.stderr)
 
 
@@ -97,6 +98,7 @@ def _ensure_owned_dir(path):
 
 
 CONFIG_DIR       = _paths.config_dir(_real_home)
+_paths.refuse_real_profile_in_test(CONFIG_DIR)
 _ensure_owned_dir(CONFIG_DIR)
 
 
@@ -111,12 +113,9 @@ def _frame_dir():
     root for another user) they stay in the configuration directory, as they
     did before.
     """
-    run = _paths.runtime_dir()
+    run = _paths.usable_runtime_dir(_real_uid)
     try:
-        if (run and os.path.isdir(run)
-                and os.stat(run).st_uid == os.geteuid()
-                and os.access(run, os.W_OK | os.X_OK)
-                and not (os.geteuid() == 0 and _real_uid not in (None, 0))):
+        if run:
             path = os.path.join(run, "basecamp-linux", "frames")
             os.makedirs(path, mode=0o700, exist_ok=True)
             return path
@@ -133,7 +132,7 @@ OBS_FILE         = os.path.join(CONFIG_DIR, "obs.json")
 OBS_BACKUP_FILE  = os.path.join(CONFIG_DIR, "obs_backup.json")
 MAIN_MODE_FILE   = os.path.join(CONFIG_DIR, "main_display_mode")
 AUTOSTART_FILE   = os.path.join(
-    _real_home, ".config", "autostart", "basecamp-linux.desktop"
+    _real_home, ".config", "autostart", _brand.LINUX_DESKTOP_ID + ".desktop"
 )
 SPLASH_FILE      = os.path.join(CONFIG_DIR, "splash")
 INTERFACE_FILE   = os.path.join(CONFIG_DIR, "interface")
@@ -610,7 +609,7 @@ def save_obs_config(cfg):
 
 #: Which interface the autostart entry starts: "web" (the default since 4.0)
 #: or "classic" (the CustomTkinter one). Both entries start gui.py (frozen:
-#: the AppImage) with --minimized; the classic one adds --classic. The web
+#: the AppImage, on Windows the program) with --minimized; the classic one adds --classic. The web
 #: one is the plain start, so it falls back to the classic interface where
 #: the web window cannot open (ui_web/launch.py), and the entry 3.x wrote
 #: needs no change. gui.run() sets "classic" for a start with --classic;
@@ -633,29 +632,27 @@ def _autostart_exec(ui=None):
 
 
 def load_autostart_enabled():
-    return os.path.exists(AUTOSTART_FILE)
+    """Linux: the desktop entry AUTOSTART_FILE; Windows: the Run value
+    (core/platform/autostart.py)."""
+    return _autostart.is_enabled(AUTOSTART_FILE)
+
+
+def load_autostart_command():
+    """The command line the autostart entry starts, or None without one."""
+    return _autostart.command(AUTOSTART_FILE)
 
 
 def save_autostart_enabled(val, ui=None):
     if val:
-        os.makedirs(os.path.dirname(AUTOSTART_FILE), exist_ok=True)
-        with open(AUTOSTART_FILE, "w") as f:
-            f.write(
-                "[Desktop Entry]\n"
-                "Type=Application\n"
-                "Name=BaseCamp Linux\n"
-                "Comment=Mountain Everest Max display control\n"
-                f"Exec={_autostart_exec(ui)}\n"
-                "Icon=basecamp-linux\n"
-                "Hidden=false\n"
-                "NoDisplay=false\n"
-                "X-GNOME-Autostart-enabled=true\n"
-            )
+        _autostart.enable(AUTOSTART_FILE, _autostart_exec(ui))
     else:
-        try:
-            os.remove(AUTOSTART_FILE)
-        except FileNotFoundError:
-            pass
+        _autostart.disable(AUTOSTART_FILE)
+
+
+def migrate_autostart():
+    """Carry an autostart entry of the former product name over (the Windows
+    Run value, the desktop file's visible name). True when one changed."""
+    return _autostart.migrate(AUTOSTART_FILE)
 
 
 # ── Interface ──────────────────────────────────────────────────────────────────

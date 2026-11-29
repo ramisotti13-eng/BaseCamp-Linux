@@ -18,7 +18,9 @@ Mountain Base Camp is only available on Windows. This project brings device cont
   <img src="docs/4.0/home.png" alt="BaseCamp Linux 4.0: the home page with every device" width="900"/>
 </p>
 
-**New in 4.0.1: a Windows version.** The same app also runs on Windows 10 and 11, as a replacement for Mountain's Base Camp there; on Windows it is called **Alpenglow**. See [Windows](#windows).
+**New in 4.1.0:** a Media key action (play, skip, volume from a list), hold / release / repeat on DisplayPad keys, copy and swap keys, a DisplayPad screensaver, smoother fullscreen GIFs, Now Playing over a block of keys and plugin pages. See the [changelog](CHANGELOG.md).
+
+**Since 4.0.1: a Windows version.** The same app also runs on Windows 10 and 11, as a replacement for Mountain's Base Camp there; on Windows it is called **Alpenglow**. See [Windows](#windows).
 
 All screenshots in this README come from the demo mode (`--demo`): made-up devices and a throw-away configuration.
 
@@ -166,8 +168,6 @@ The Windows version (Windows 10 and 11, 64 bit) is the same app, called **Alpeng
 3. Mountain's own Base Camp must not run at the same time (both would drive the devices). Alpenglow shows it under **Settings > System**: **Stop Mountain's Base Camp** stops its service and sets it to manual start (Windows asks for administrator rights once); **Give Mountain's Base Camp back** undoes that.
 
 No driver is needed: the devices use the drivers Windows has. The window needs the Microsoft Edge WebView2 runtime, which Windows 10 and 11 already have. Updates come from the app itself, as on Linux. The settings are in `%APPDATA%\mountain-time-sync`. There is also a portable zip (`Alpenglow-<version>-portable.zip`): unpack it anywhere and start `Alpenglow.exe`; it only tells you about a new version.
-
-The Windows build is made from the branch [`windows`](../../tree/windows); `main` is the Linux version of the same release.
 
 ### Build the AppImage yourself
 

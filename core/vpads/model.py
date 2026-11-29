@@ -173,6 +173,17 @@ class PadPageModel:
         extra = self.get_action_dict(idx).get("actions")
         return extra if isinstance(extra, list) else []
 
+    # Hold, release and repeat are the DisplayPad's for now: a virtual pad's
+    # press comes from a tile or a phone, without a release.
+    def get_hold_action(self, idx):
+        return None
+
+    def get_release_action(self, idx):
+        return None
+
+    def get_repeat_ms(self, idx):
+        return None
+
     def get_double_action(self, idx):
         d = self.get_action_dict(idx).get("double")
         if isinstance(d, dict) and d.get("type", "none") not in ("none", ""):

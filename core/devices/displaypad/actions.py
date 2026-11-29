@@ -30,7 +30,7 @@ import time
 import unicodedata
 
 ACTION_TYPES = ["none", "shell", "url", "folder", "app", "page", "obs", "macro",
-                "http", "mqtt", "profile", "spotify", "openrgb", "scene",
+                "http", "mqtt", "profile", "spotify", "openrgb", "scene", "audio_output", "media",
                 "keypress", "text", "set_key", "clock", "pc_info",
                 "timer", "stopwatch", "counter", "status"]
 # Keys that draw themselves and keep doing so (live.py): a press runs only
@@ -44,12 +44,24 @@ NET_TYPES = ("http", "mqtt")
 # switch to a profile that is gone (core/profile_keys.py), a Spotify key that
 # cannot do its job (core/spotify_keys.py), an OpenRGB key whose server is not
 # there (core/openrgb/keys.py).
-FLASH_TYPES = NET_TYPES + ("profile", "spotify", "openrgb", "scene")
+FLASH_TYPES = NET_TYPES + ("profile", "spotify", "openrgb", "scene", "audio_output", "media")
 # Secondary "also on press" action types (issue #16). A key that otherwise only
 # renders a widget (System Monitor, plugin keys) can additionally fire one of
 # these on press, so it is no longer a dead key. Kept to the simple free-text
 # actions that need just one entry field.
 SECONDARY_TYPES = ["none", "keypress", "text", "shell", "url", "page", "http", "mqtt"]
+
+#: Actions that repeat while their key is held, like a keyboard's volume key,
+#: without "repeat while held" being set (ren: holding "quieter" went down
+#: once and stopped). Every this many ms after repeat_delay_ms.
+AUTO_REPEAT = {("media", "volume_up"), ("media", "volume_down")}
+AUTO_REPEAT_MS = 150
+
+
+def auto_repeats(step):
+    """Whether an action dict repeats by itself while held (AUTO_REPEAT)."""
+    return isinstance(step, dict) and (step.get("type"), step.get("action")) in AUTO_REPEAT
+
 
 SEPARATOR = "_separator"
 SEPARATOR_LABEL = "-- Plugins --"
@@ -287,12 +299,104 @@ class ActionRunner:
         self.status_toggle = None
         self.press_clock = time.monotonic
         self._last_press = {}    # key idx -> when a counting key was last pressed
+        # Hold, release and repeat (plan beyond K2, phase 1 item 2): key idx ->
+        # {"hold": handle or None, "held": bool, "repeat": handle or None,
+        #  "since": when it went down}. Only for presses whose release will be
+        # reported (the pad's own keys while nothing else holds the device).
+        self.down = {}
+        self.repeat_delay_ms = 400      # first repeat after this long
+        self.repeat_max_s = 30          # a release that never comes ends repeats here
+
+    def _model_opt(self, name, idx):
+        """model.<name>(idx), or None for a model without it (an older or a
+        test model: such keys have no hold, release or repeat)."""
+        fn = getattr(self.model, name, None)
+        return fn(idx) if fn is not None else None
 
     # ── A key press ───────────────────────────────────────────────────────────
 
-    def key_pressed(self, idx):
-        # A keypress resets the idle auto-timeout for the current page (#45).
+    def key_pressed(self, idx, releases=True):
+        """A key went down. `releases`: its release will be reported
+        (key_released); without that (a phone's press, a press met during an
+        upload) a hold key acts as a tap and repeats do not start."""
         self.note_keypress()
+        if idx in self.down:
+            self.key_released(idx)       # its release was missed
+        hold = self._model_opt("get_hold_action", idx)
+        if hold is not None and releases:
+            st = {"hold": None, "held": False, "repeat": None, "since": self.press_clock()}
+            st["hold"] = self.scheduler.call_later(int(hold["ms"]), self._hold_fired, idx)
+            self.down[idx] = st
+            return
+        self._tap(idx)
+        every = self._model_opt("get_repeat_ms", idx)
+        if not every and auto_repeats(self.model.get_action_dict(idx)):
+            every = AUTO_REPEAT_MS
+        if releases and (every or self._model_opt("get_release_action", idx) is not None):
+            st = {"hold": None, "held": False, "repeat": None, "since": self.press_clock()}
+            if every:
+                st["repeat"] = self.scheduler.call_later(self.repeat_delay_ms, self._repeat, idx, every)
+            self.down[idx] = st
+        elif not releases:
+            self._run_release(idx)
+
+    def key_released(self, idx):
+        """A key went up: a hold key held shorter than its time is a tap; a
+        repeat stops; the release action runs."""
+        st = self.down.pop(idx, None)
+        if st is None:
+            return
+        if st.get("hold") is not None:
+            self.scheduler.cancel(st["hold"])
+        if st.get("repeat") is not None:
+            self.scheduler.cancel(st["repeat"])
+        if self._model_opt("get_hold_action", idx) is not None and not st.get("held"):
+            self._tap(idx)
+        self._run_release(idx)
+
+    def _hold_fired(self, idx):
+        st = self.down.get(idx)
+        if st is None:
+            return
+        st["hold"] = None
+        st["held"] = True
+        hold = self._model_opt("get_hold_action", idx)
+        if hold is not None:
+            self.run_one(hold.get("type", "none"), hold.get("action", ""), idx, step=hold)
+            if auto_repeats(hold):
+                # held "quieter": on down as long as the key is
+                st["repeat"] = self.scheduler.call_later(AUTO_REPEAT_MS, self._repeat, idx, AUTO_REPEAT_MS, hold)
+
+    def _repeat(self, idx, every, step=None):
+        """Run the key's action (or `step`, a held hold action) again, and
+        again after `every` ms, until the key is let go."""
+        st = self.down.get(idx)
+        if st is None:
+            return
+        if self.press_clock() - st["since"] > self.repeat_max_s:
+            st["repeat"] = None          # the release must have been lost
+            return
+        act = step if step is not None else self.model.get_action_dict(idx)
+        self.run_one(act.get("type", "none"), act.get("action", ""), idx, step=act)
+        st["repeat"] = self.scheduler.call_later(every, self._repeat, idx, every, step)
+
+    def _run_release(self, idx):
+        rel = self._model_opt("get_release_action", idx)
+        if rel is not None:
+            self.run_one(rel.get("type", "none"), rel.get("action", ""), idx, step=rel)
+
+    def cancel_holds(self):
+        """Forget keys held down (a page switch): their hold and repeats end,
+        nothing more runs for them."""
+        for st in self.down.values():
+            for h in (st.get("hold"), st.get("repeat")):
+                if h is not None:
+                    self.scheduler.cancel(h)
+        self.down.clear()
+
+    def _tap(self, idx):
+        """A press as it always was: the double press, a counting key, or the
+        press and its "also on press" chain."""
         # Double-click (issue #47): if this key has a 'double' action, delay the
         # primary until the window elapses so a quick second press can trigger the
         # double action instead. Keys with no double action fire instantly.
@@ -349,6 +453,7 @@ class ActionRunner:
         for h in self.dc_timers.values():
             self.scheduler.cancel(h)
         self.dc_timers.clear()
+        self.cancel_holds()
 
     def fire_chain(self, idx):
         # Run the primary action, then any chained extras in order (issue #17).

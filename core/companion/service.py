@@ -40,6 +40,7 @@ import socket
 import threading
 import time
 
+from core import brand
 from core.commands import CommandError
 from core.companion import render
 from core.companion.client import SatelliteClient, probe
@@ -305,7 +306,7 @@ class CompanionService(Service):
             for p in self.settings["dp_pages"]:
                 if p in ids:
                     d = Device("dp", p, DP_KEYS, DP_COLS, DP_SIZE,
-                               _product_name("BaseCamp DisplayPad", dp.model.page_name(p)))
+                               _product_name(brand.NAME + " DisplayPad", dp.model.page_name(p)))
                     out[d.id] = d
         vp = self.app.service("vpads")
         if vp is not None:
@@ -315,7 +316,7 @@ class CompanionService(Service):
                     continue
                 rows, cols, name = info
                 d = Device("vp", pad, rows * cols, cols, VP_SIZE,
-                           _product_name("BaseCamp Virtual Pad", name))
+                           _product_name(brand.NAME + " Virtual Pad", name))
                 out[d.id] = d
         return out
 

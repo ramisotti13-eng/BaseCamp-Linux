@@ -9,20 +9,17 @@ offers each function under its old underscore name.
 """
 import os
 import re
-import shutil
-import subprocess
 
 from PIL import Image, ImageDraw, ImageOps
 
+from core.platform import fonts
 from shared.config import CONFIG_DIR, FRAME_DIR
 from core.devices.displaypad.protocol import (
     ICON_SIZE, KEYS_PER_ROW, NUM_KEYS, PANEL_H, PANEL_W)
 
 TILES_DIR = os.path.join(CONFIG_DIR, "displaypad_tiles")
 
-# Linux font locations; elsewhere PIL's own bitmap font is used.
-_FONT_PATHS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-               "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf")
+_FONT_PATHS = fonts.default_bold_candidates()
 
 
 # ── What the pad is sent ──────────────────────────────────────────────────────
@@ -105,14 +102,18 @@ class PanelSource:
     def duration(self, i):
         return self._durations[i % self.count]
 
-    def frame(self, i=0, rotation=0):
-        if not self.animated and self._still is not None and not rotation:
-            return self._still
+    def image(self, i=0, rotation=0):
+        """Frame i as an RGB picture of the panel's size, turned."""
         self._img.seek(i % self.count)
         im = ImageOps.fit(self._img.convert("RGB"), (PANEL_W, PANEL_H), Image.LANCZOS)
         if rotation % 360 == 180:       # the panel is wide: only a half turn makes sense
             im = im.rotate(180)
-        out = _bgr(im)
+        return im
+
+    def frame(self, i=0, rotation=0):
+        if not self.animated and self._still is not None and not rotation:
+            return self._still
+        out = _bgr(self.image(i, rotation))
         if not self.animated and not rotation:
             self._still = out
         return out
@@ -422,69 +423,24 @@ TEXT_MAX_CHARS = 50
 TEXT_POSITIONS = ("top", "bottom", "center")
 TEXT_COLORS = ("white", "black")
 TEXT_SIZE_MIN, TEXT_SIZE_MAX = 6, 18
-TEXT_DEFAULT_FONT = "DejaVu Sans"
-
-# The fonts offered when fc-list is not there, and where their files are
-# (regular, bold, italic, bold italic).
-_FALLBACK_FONTS = {
-    "DejaVu Sans": ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf",
-                    "DejaVuSans-Oblique.ttf", "DejaVuSans-BoldOblique.ttf"),
-    "DejaVu Serif": ("DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf",
-                     "DejaVuSerif-Italic.ttf", "DejaVuSerif-BoldItalic.ttf"),
-    "DejaVu Sans Mono": ("DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf",
-                         "DejaVuSansMono-Oblique.ttf", "DejaVuSansMono-BoldOblique.ttf"),
-    "Liberation Sans": ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf",
-                        "LiberationSans-Italic.ttf", "LiberationSans-BoldItalic.ttf"),
-    "Liberation Serif": ("LiberationSerif-Regular.ttf", "LiberationSerif-Bold.ttf",
-                         "LiberationSerif-Italic.ttf", "LiberationSerif-BoldItalic.ttf"),
-    "Liberation Mono": ("LiberationMono-Regular.ttf", "LiberationMono-Bold.ttf",
-                        "LiberationMono-Italic.ttf", "LiberationMono-BoldItalic.ttf"),
-}
+TEXT_DEFAULT_FONT = "DejaVu Sans"   # the name stored in configurations, on every OS
 _STYLE_KEYS = ((False, False), (True, False), (False, True), (True, True))
-_FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts",
-              os.path.expanduser("~/.fonts"), os.path.expanduser("~/.local/share/fonts"))
 
 _font_table = None     # family -> {(bold, italic): file}
 
 
-def _scan_fc_list():
-    """{family: {(bold, italic): file}} from fc-list, or {} when it is not
-    there or says nothing."""
-    exe = shutil.which("fc-list")
-    if not exe:
-        return {}
-    try:
-        out = subprocess.run(
-            [exe, "--format", "%{family[0]}\\t%{style[0]}\\t%{file}\\n"],
-            capture_output=True, text=True, timeout=10).stdout
-    except Exception:
-        return {}
-    table = {}
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 3:
-            continue
-        family, style, path = (x.strip() for x in parts)
-        if not family or not path.lower().endswith((".ttf", ".otf")):
-            continue
-        low = style.lower()
-        bold = "bold" in low and "semi" not in low and "demi" not in low
-        italic = "italic" in low or "oblique" in low
-        table.setdefault(family, {}).setdefault((bold, italic), path)
-    return table
-
-
 def _scan_fallback():
     """The fallback fonts that are installed, found by file name."""
-    wanted = {f for files in _FALLBACK_FONTS.values() for f in files}
+    fallback = fonts.fallback_fonts()
+    wanted = {f for files in fallback.values() for f in files}
     found = {}
-    for base in _FONT_DIRS:
+    for base in fonts.font_dirs():
         for root, _dirs, files in os.walk(base):
             for name in files:
                 if name in wanted:
                     found.setdefault(name, os.path.join(root, name))
     table = {}
-    for family, files in _FALLBACK_FONTS.items():
+    for family, files in fallback.items():
         styles = {key: found[f] for key, f in zip(_STYLE_KEYS, files) if f in found}
         if styles:
             table[family] = styles
@@ -495,7 +451,7 @@ def font_table(refresh=False):
     """{family: {(bold, italic): file}} for the fonts a key's text can use."""
     global _font_table
     if _font_table is None or refresh:
-        table = _scan_fc_list()
+        table = fonts.scan_installed()
         for family, styles in _scan_fallback().items():
             table.setdefault(family, styles)
         _font_table = table
@@ -506,7 +462,17 @@ def list_fonts():
     """The font families to offer, sorted; the six fallback names when the
     system has none of them (the drawing then uses PIL's own font)."""
     names = sorted(font_table(), key=str.lower)
-    return names or list(_FALLBACK_FONTS)
+    return names or list(fonts.fallback_fonts())
+
+
+def default_font():
+    """The family to show as the default: the stored default when this system
+    has it, else this system's own default, else the first family listed."""
+    names = list_fonts()
+    for name in (TEXT_DEFAULT_FONT, fonts.default_family()):
+        if name in names:
+            return name
+    return names[0]
 
 
 def _font_file(family, bold, italic):
@@ -514,7 +480,8 @@ def _font_file(family, bold, italic):
     whether it is a bold face when bold was asked for. (None, False) when no
     font file can be found."""
     table = font_table()
-    styles = table.get(family) or table.get(TEXT_DEFAULT_FONT)
+    styles = (table.get(family) or table.get(TEXT_DEFAULT_FONT)
+              or table.get(fonts.default_family()))
     if not styles:
         for p in _FONT_PATHS:
             if os.path.exists(p):

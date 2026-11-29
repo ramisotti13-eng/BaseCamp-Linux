@@ -71,6 +71,7 @@ import socket
 import threading
 import time
 
+from core import brand
 from core.commands import CommandError
 from core.companion.protocol import clean_host, clean_port
 from core.service import Service
@@ -616,14 +617,14 @@ class HomeAssistantService(Service):
         self._publish_locked()
 
     def _origin(self):
-        o = {"name": "BaseCamp Linux"}
+        o = {"name": brand.NAME}
         if self.version:
             o["sw_version"] = str(self.version)
         return o
 
     def _hub(self):
-        d = {"identifiers": [self.node], "name": "BaseCamp Linux (%s)" % self.base.split("/")[-1],
-             "manufacturer": "BaseCamp Linux", "model": "BaseCamp Linux"}
+        d = {"identifiers": [self.node], "name": "%s (%s)" % (brand.NAME, self.base.split("/")[-1]),
+             "manufacturer": brand.NAME, "model": brand.NAME}
         if self.version:
             d["sw_version"] = str(self.version)
         return d

@@ -5,6 +5,7 @@ import bc from "../bridge.js";
 import { t } from "../i18n.js";
 import { h, icon, clear, toast, makeScope, confirmDialog } from "../ui.js";
 import { frame, panel, colHead, errText } from "./set-common.js";
+import { pluginPage } from "../plugin-page.js";
 
 let scope = null;
 
@@ -51,6 +52,7 @@ export async function mount(el) {
     installed: [], index: [], indexState: "idle", indexErr: "",
     sel: { kind: "install" },     // {kind: "installed"|"avail"|"install", id}
     busy: false, installMsg: null, lastFailures: [],
+    page: null,                   // {id, view}: the plugin page shown, kept across redraws (plugin-page.js)
   };
   const statusHost = h("div", { class: "status", role: "status" });
   const detailHost = h("div", { style: "width:100%" });
@@ -222,7 +224,7 @@ export async function mount(el) {
         h("button", { class: "btn primary", type: "button", disabled: S.busy, onclick: () => install(pub.url) }, t("pluginmgr_update_btn"))) : null,
       older ? h("div", { class: "msg warn" }, h("span", null, t("pluginmgr_newer_installed", { have: p.version, pub: older.version })),
         h("button", { class: "btn", type: "button", disabled: S.busy, onclick: () => install(older.url) }, t("pluginmgr_install_published", { ver: older.version }))) : null,
-      p.panel ? h("div", { class: "msg note" }, t("set_plugin_panel_only")) : null,
+      p.panel && !p.page ? h("div", { class: "msg note" }, t("set_plugin_panel_only")) : null,
       p.description ? h("p", { class: "pl-desc" }, p.description) : null,
       h("dl", { class: "kv" },
         p.author ? [h("dt", null, t("set_plugin_author")), h("dd", null, p.author)] : null,
@@ -232,7 +234,14 @@ export async function mount(el) {
       p.status === "bad" && p.error ? h("div", { class: "msg err", role: "alert" }, p.error) : null,
       msgBox(),
       actions));
+    // The plugin's own page: the same view across redraws (a list refresh must not reset a slider).
+    if (p.page && p.status !== "off") {
+      if (!S.page || S.page.id !== p.id) { dropPage(); S.page = { id: p.id, view: pluginPage(p.id) }; }
+      detailHost.append(panel(t("set_plugin_page_title"), S.page.view.el));
+    }
   }
+
+  function dropPage() { if (S.page) { S.page.view.dispose(); S.page = null; } }
 
   function renderAvail(p) {
     detailHost.append(panel(p.name + " · v" + p.version,
@@ -258,12 +267,16 @@ export async function mount(el) {
     renderList();
     renderStatus();
     clear(detailHost);
+    const shown = S.sel.kind === "installed" && byId(S.sel.id);
+    if (S.page && (!shown || S.page.id !== S.sel.id || !shown.page || shown.status === "off")) dropPage();
     if (S.sel.kind === "installed" && byId(S.sel.id)) renderInstalled(byId(S.sel.id));
     else if (S.sel.kind === "avail" && published(S.sel.id) && !byId(S.sel.id)) renderAvail(published(S.sel.id));
     else { S.sel = { kind: "install" }; renderInstall(); }
   }
 
-  scope.on("plugins.changed", () => loadInstalled());
+  // A reloaded or re-enabled plugin is a new instance: its page starts again.
+  scope.on("plugins.changed", (_t, p) => { if (S.page && p && p.id === S.page.id) dropPage(); loadInstalled(); });
+  scope.add(() => dropPage());
   scope.on("plugins.updates", () => loadInstalled());
 
   renderAll();

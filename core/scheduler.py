@@ -102,6 +102,13 @@ class ThreadScheduler(Scheduler):
         with self._cond:
             return sum(1 for e in self._heap if not e[4].cancelled)
 
+    def pending_calls(self):
+        """The callables waiting to run, in due order (a test asks what is
+        still booked)."""
+        with self._cond:
+            return [e[2] for e in sorted(self._heap, key=lambda e: e[:2])
+                    if not e[4].cancelled]
+
     def _loop(self):
         while True:
             with self._cond:

@@ -41,6 +41,8 @@ import urllib.request
 import zipfile
 import importlib.util
 
+from core import brand
+
 from core.commands import CommandError
 from core.service import Service
 from shared.config import CONFIG_DIR, PLUGINS_DISABLED_FILE
@@ -624,6 +626,7 @@ class PluginHost(Service):
         self.told = 0               # the count last announced
         self._timer = None
         self._checking = False
+        self._pages = {}            # id -> the clean blocks last handed out
 
     # ── Lifecycle ──────────────────────────────────────────────────────────
     def start(self):
@@ -650,6 +653,7 @@ class PluginHost(Service):
             "disable": self.cmd_disable, "reload": self.cmd_reload,
             "uninstall": self.cmd_uninstall, "install": self.cmd_install,
             "update_all": self.cmd_update_all,
+            "page": self.cmd_page, "page_event": self.cmd_page_event,
         }
 
     # ── Index and updates ──────────────────────────────────────────────────
@@ -750,11 +754,13 @@ class PluginHost(Service):
                 "error": pm.get_error(pid), "path": path,
                 "update": newer.get("version") if newer else None,
                 "description": str(info.get("description", "")),
-                "author": str(info.get("author", "")),
+                "author": brand.named(str(info.get("author", ""))),
                 "requires": requires,
                 # a panel plugin draws a CustomTkinter panel, which a web
                 # interface cannot show
                 "panel": "panel" in ptypes,
+                # a page the window draws (page() and on_page(), core/plugin_pages.py)
+                "page": self.has_page(pid),
                 # only plugins in the user's folder can be uninstalled
                 "removable": bool(path) and os.path.abspath(path).startswith(
                     os.path.abspath(self.plugins_dir) + os.sep),
@@ -767,10 +773,12 @@ class PluginHost(Service):
         self.publish("changed", id=pid, change="enabled")
 
     def disable(self, pid):
+        self._pages.pop(pid, None)
         self.manager.disable_plugin(pid)
         self.publish("changed", id=pid, change="disabled")
 
     def reload(self, pid):
+        self._pages.pop(pid, None)
         ok = self.manager.reload_plugin(pid)
         self.publish("changed", id=pid, change="reloaded" if ok else "failed")
         return ok
@@ -778,6 +786,7 @@ class PluginHost(Service):
     def uninstall(self, pid):
         """Disable a plugin, delete its folder and forget it."""
         pm = self.manager
+        self._pages.pop(pid, None)
         pm.disable_plugin(pid)
         plugin_path = os.path.join(self.plugins_dir, pid)
         if os.path.isdir(plugin_path):
@@ -917,6 +926,64 @@ class PluginHost(Service):
     def update_all(self):
         """download_updates() and install_prepared() in one go."""
         return self.install_prepared(self.download_updates())
+
+    # ── Pages (core/plugin_pages.py) ───────────────────────────────────────
+    def has_page(self, pid):
+        """Does the loaded, enabled plugin draw a page in the window?"""
+        pm = self.manager
+        if pm.is_disabled(pid) or not pm.is_loaded(pid):
+            return False
+        return callable(getattr(pm._instances.get(pid), "page", None))
+
+    def refresh_page(self, pid):
+        """The plugin's page should be asked again (ctx.refresh_page)."""
+        self.publish("page", id=pid)
+
+    def _page_instance(self, pid):
+        self._need(pid)
+        if not self.has_page(pid):
+            raise CommandError("%s has no page" % pid, code="no_page")
+        return self.manager._instances[pid]
+
+    def cmd_page(self, id):
+        from core import plugin_pages as pp
+        inst = self._page_instance(id)
+        try:
+            done, raw = pp.call_with_timeout(inst.page, name="plugin-page-%s" % id)
+        except Exception as e:
+            log.warning("plugin %s: page() failed", id, exc_info=True)
+            raise CommandError("%s: %s" % (type(e).__name__, e), code="page_error")
+        if not done:
+            raise CommandError("the plugin did not answer in time", code="page_timeout")
+        blocks, notes = pp.sanitize(raw if raw is not None else [])
+        self._pages[id] = blocks
+        return {"id": id, "blocks": blocks, "notes": notes}
+
+    def cmd_page_event(self, id, key, value=None):
+        from core import plugin_pages as pp
+        inst = self._page_instance(id)
+        handler = getattr(inst, "on_page", None)
+        if not callable(handler):
+            raise CommandError("%s takes no page events" % id, code="no_handler")
+        block = pp.find_control(self._pages.get(id) or [], key)
+        if block is None:
+            raise CommandError("no control %r on the page" % (key,), code="no_control")
+        try:
+            v = pp.coerce_value(block["type"], block, value)
+        except ValueError as e:
+            raise CommandError(str(e), code="bad_value")
+        try:
+            done, result = pp.call_with_timeout(handler, key, v, name="plugin-page-%s" % id)
+        except Exception as e:
+            log.warning("plugin %s: on_page(%r) failed", id, key, exc_info=True)
+            raise CommandError("%s: %s" % (type(e).__name__, e), code="page_error")
+        if not done:
+            return {"pending": True}
+        self.refresh_page(id)
+        reply = {"pending": False}
+        if isinstance(result, str) and result:
+            reply["message"] = result[:pp.MAX_SHORT]
+        return reply
 
     # ── Commands ───────────────────────────────────────────────────────────
     def _need(self, pid):

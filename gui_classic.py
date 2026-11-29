@@ -1,4 +1,4 @@
-"""BaseCamp Linux: the classic interface (CustomTkinter).
+"""Alpenglow: the classic interface (CustomTkinter).
 
 Not a module of its own: gui._load_classic() runs this file's code inside
 gui's namespace, the first time something asks for a classic name
@@ -54,7 +54,7 @@ from devices.macros.panel import MacroPanel
 from devices.plugins.panel import PluginManagerPanel, PanelNet
 from shared.plugins import PluginManager
 from shared.plugin_api import PluginContext
-from core import CoreApp
+from core import CoreApp, brand
 from core.devices.registry import DeviceRegistry
 from core.devices import install_all as install_device_services
 from shared.ui.core_bridge import TkScheduler, subscribe_tk
@@ -556,7 +556,7 @@ class App(ctk.CTk):
 
     def __init__(self):
         super().__init__()
-        self.title("BaseCamp Linux")
+        self.title(brand.NAME)
         self.configure(fg_color=BG)
         # The window was nailed to 480x760 and not resizable, which is what
         # pushed every wide thing (the 12-key grid, the keyboard, the macro
@@ -1635,8 +1635,8 @@ class App(ctk.CTk):
                 self.T("toolkit_notice_ok"),
                 detail=self.T("toolkit_notice_detail", below=notice["below"]))
         except Exception as e:
-            print(f"[BaseCamp] CustomTkinter {ver} is newer than this version "
-                  f"supports; update BaseCamp or install customtkinter<"
+            print(f"[{brand.NAME}] CustomTkinter {ver} is newer than this version "
+                  f"supports; update {brand.NAME} or install customtkinter<"
                   f"{notice['below']} ({e})", file=sys.stderr)
 
     def _check_web_fallback(self):
@@ -1662,7 +1662,7 @@ class App(ctk.CTk):
                 self.T("web_fallback_ok"),
                 detail=self.T("web_fallback_detail", why=notice["why"]))
         except Exception as e:
-            print(f"[BaseCamp] the classic interface runs because the new one "
+            print(f"[{brand.NAME}] the classic interface runs because the new one "
                   f"cannot start: {notice['why']} ({e})", file=sys.stderr)
 
     def _check_for_update(self):
@@ -1676,7 +1676,7 @@ class App(ctk.CTk):
         install_type = info["install_type"]
         # Per-distro instruction: the install_type drives which follow-up
         # command the user needs to run.
-        hint = self.T(f"settings_update_hint_{install_type}")
+        hint = self.T("settings_update_hint_" + install_type.replace("-", "_"))
         self._update_message = (self.T("settings_update_available", ver=ver)
                                 + "\n" + hint)
         # The actionable URL: source if available, else the full AppImage.
