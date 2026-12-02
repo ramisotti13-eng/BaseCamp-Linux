@@ -1,6 +1,9 @@
 """Status keys (B7): toggle keys that show their state on the key.
 
-One key action type, `status`, with six kinds:
+One key action type, `status`, with six kinds (the two Discord kinds,
+discord_mute and discord_deaf, are the drawing of a `discord` key
+(core/discord_keys.py): fed by the Discord service's events, never polled, and
+read while the feature "discord" is on whatever "status_keys" says):
 
   mic_mute, speaker_mute   the default source and sink of PipeWire (`wpctl`),
                            else PulseAudio (`pactl`); on Windows the default
@@ -35,12 +38,19 @@ from core.service import Service
 
 log = logging.getLogger("basecamp.core.status_keys")
 
-KINDS = ("mic_mute", "speaker_mute", "caps_lock", "num_lock", "obs_record", "obs_stream")
+KINDS = ("mic_mute", "speaker_mute", "caps_lock", "num_lock", "obs_record", "obs_stream",
+         "discord_mute", "discord_deaf")
 LABELS = {"mic_mute": "MIC", "speaker_mute": "SPK", "caps_lock": "CAPS",
-          "num_lock": "NUM", "obs_record": "REC", "obs_stream": "LIVE"}
+          "num_lock": "NUM", "obs_record": "REC", "obs_stream": "LIVE",
+          "discord_mute": "DC MIC", "discord_deaf": "DC DEAF"}
 ON, OFF, UNAVAILABLE = "on", "off", "unavailable"
 #: Kinds where "on" is the alarming state (red); for the others "on" is green.
-ALERT_KINDS = ("mic_mute", "speaker_mute", "obs_record", "obs_stream")
+ALERT_KINDS = ("mic_mute", "speaker_mute", "obs_record", "obs_stream",
+               "discord_mute", "discord_deaf")
+#: Kinds that Discord's service feeds with events (never polled), and the
+#: switch they follow instead of "status_keys".
+DISCORD_KINDS = {"discord_mute": "mute", "discord_deaf": "deaf"}
+KIND_FEATURE = {"discord_mute": "discord", "discord_deaf": "discord"}
 
 LED_ROOT = "/sys/class/leds"
 _LED_NAME = {"caps_lock": "capslock", "num_lock": "numlock"}
@@ -195,10 +205,11 @@ class StatusKeys(Service):
         self._stopped = False
         self._unsub = self.app.bus.subscribe("obs.changed", self._obs_changed)
         self._unsub_feature = self.app.bus.subscribe("features.changed", self._feature_changed)
+        self._unsub_discord = self.app.bus.subscribe("discord.changed", self._discord_changed)
 
     def stop(self):
         self._stopped = True
-        for name in ("_unsub", "_unsub_feature"):
+        for name in ("_unsub", "_unsub_feature", "_unsub_discord"):
             unsub = getattr(self, name, None)
             setattr(self, name, None)
             if unsub is not None:
@@ -217,6 +228,26 @@ class StatusKeys(Service):
 
     def _feature_changed(self, _topic=None, _payload=None):
         self.app.scheduler.call_soon(self._follow_feature)
+        self.app.scheduler.call_soon(self._apply_discord)
+
+    # ── Discord's kinds: fed by its events, never polled ────────────
+
+    def _discord_changed(self, _topic=None, _payload=None):
+        self.app.scheduler.call_soon(self._apply_discord)
+
+    def _apply_discord(self, only=None):
+        """The shown Discord kinds take what the Discord service knows now;
+        with its switch off, or the service gone, they are unavailable."""
+        from core import features
+        kinds = {k for k in self._wanted() if k in DISCORD_KINDS}
+        if only is not None:
+            kinds &= set(only)
+        if not kinds:
+            return
+        svc = self.app.service("discord")
+        on = svc is not None and features.is_on("discord", self.app)
+        voice = svc.voice() if on else {}
+        self._apply({k: voice.get(DISCORD_KINDS[k]) for k in kinds})
 
     def _follow_feature(self):
         if self._idle():
@@ -250,6 +281,7 @@ class StatusKeys(Service):
         new = after - before
         if new:
             self._poll(new)
+            self._apply_discord(new)
         if self._handle is None and not self._idle():
             self._arm()
 
@@ -286,7 +318,7 @@ class StatusKeys(Service):
             self._poll(kinds)
 
     def _poll(self, kinds):
-        kinds = set(kinds) & self._wanted()      # a kind nobody shows any more is not read
+        kinds = (set(kinds) & self._wanted()) - set(DISCORD_KINDS)   # a kind nobody shows any more is not read; Discord's come as events
         if kinds and not self._idle():
             self._spawn(self._work, kinds)
 
@@ -343,7 +375,7 @@ class StatusKeys(Service):
                 check(kind)
             except Exception:
                 log.exception("the tool check of %s failed", kind)
-        if kind in KINDS and not self._idle():
+        if kind in KINDS and kind not in DISCORD_KINDS and not self._idle():
             self._spawn(self._do_toggle, kind)
 
     def _do_toggle(self, kind):

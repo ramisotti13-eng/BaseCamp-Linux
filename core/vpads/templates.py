@@ -69,7 +69,7 @@ def _at(row, col):
 def _media(_scenes):
     keys = {
         _at(0, 0): _keypress("tpl_prev", "Previous", "media_prev", "prev"),
-        _at(0, 1): _keypress("tpl_play", "Play / Pause", "media_play", "play_pause"),
+        _at(0, 1): _keypress("tpl_play", "Play/Pause", "media_play", "play_pause"),
         _at(0, 2): _keypress("tpl_next", "Next", "media_next", "next"),
         _at(0, 3): _keypress("tpl_mute", "Mute", "volume_mute", "mute"),
         _at(1, 0): _keypress("tpl_vol_down", "Volume -", "volume_down", "vol_down"),
@@ -92,17 +92,17 @@ def _obs(scenes):
 
 def _home_assistant(_scenes):
     main = {
-        _at(0, 0): _http("tpl_ha_toggle", "Light toggle", "light/toggle", "bulb"),
+        _at(0, 0): _http("tpl_ha_toggle", "Light on/off", "light/toggle", "bulb"),
         _at(0, 1): _http("tpl_ha_on", "Light on", "light/turn_on", "bulb_on"),
         _at(0, 2): _http("tpl_ha_off", "Light off", "light/turn_off", "bulb_off"),
         _at(0, 3): _http("tpl_ha_scene", "Scene", "scene/turn_on", "scene", "scene.<scene>"),
         _at(1, 3): _k("tpl_more", "More", "page", "", "", target="Switches"),
     }
     more = {
-        _at(0, 0): _http("tpl_ha_switch", "Switch toggle", "switch/toggle", "bulb", "switch.<entity>"),
-        _at(0, 1): _http("tpl_ha_fan", "Fan toggle", "fan/toggle", "bulb", "fan.<entity>"),
-        _at(0, 2): _http("tpl_ha_cover", "Cover toggle", "cover/toggle", "bulb", "cover.<entity>"),
-        _at(0, 3): _http("tpl_ha_script", "Run script", "script/turn_on", "scene", "script.<script>"),
+        _at(0, 0): _http("tpl_ha_switch", "Switch", "switch/toggle", "bulb", "switch.<entity>"),
+        _at(0, 1): _http("tpl_ha_fan", "Fan", "fan/toggle", "bulb", "fan.<entity>"),
+        _at(0, 2): _http("tpl_ha_cover", "Cover", "cover/toggle", "bulb", "cover.<entity>"),
+        _at(0, 3): _http("tpl_ha_script", "Script", "script/turn_on", "scene", "script.<script>"),
         _at(1, 3): _k("tpl_back", "Back", "page", "", "", target="Lights"),
     }
     return {"rows": 2, "cols": 4, "pages": [("tpl_page_lights|Lights", main),
@@ -127,7 +127,7 @@ def _streaming(scenes):
         _at(0, 2): _status("obs_stream"),
         _at(1, 0): _k("", scene, "obs", "scene:" + scene, "scene"),
         _at(1, 1): _k("", "", "timer", "600,sound"),
-        _at(1, 2): _k("tpl_brb", "Be right back", "text", "Be right back", "text"),
+        _at(1, 2): _k("tpl_brb", "Back soon", "text", "Be right back", "text"),
     }
     return {"rows": 2, "cols": 4, "pages": [("", keys)]}
 
@@ -135,7 +135,7 @@ def _streaming(scenes):
 def _spotify_pad(_scenes):
     keys = {
         _at(0, 0): _spotify("tpl_sp_prev", "Previous", "spotify_prev", op="previous"),
-        _at(0, 1): _spotify("tpl_sp_play", "Play / Pause", "spotify_play_pause", op="play_pause"),
+        _at(0, 1): _spotify("tpl_sp_play", "Play/Pause", "spotify_play_pause", op="play_pause"),
         _at(0, 2): _spotify("tpl_sp_next", "Next", "spotify_next", op="next"),
         _at(0, 3): _spotify("", "", "", op="song_info"),
         _at(1, 0): _spotify("tpl_sp_vol_down", "Volume -", "spotify_vol_down", op="volume_down", step=5),

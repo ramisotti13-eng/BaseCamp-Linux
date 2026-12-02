@@ -23,16 +23,20 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from core import brand, mqtt_publish
+from core import brand, key_tree, mqtt_publish
 
 HIDDEN = "<hidden>"
 NET_TYPES = ("http", "mqtt")
+#: The types whose action has a secret: the network ones and a calendar key
+#: (its ICS address, core/livekeys/feeds.py), which is secret for a phone
+#: whatever the shell box says.
+SECRET_TYPES = NET_TYPES + ("calendar",)
 METHODS = ("GET", "POST", "PUT", "DELETE")
 TIMEOUT = 5.0
 #: What is read of a reply, to let the server finish; the rest is dropped.
 _READ_BYTES = 65536
 #: The field of each type that holds a secret.
-SECRET_FIELD = {"http": "headers", "mqtt": "password"}
+SECRET_FIELD = {"http": "headers", "mqtt": "password", "calendar": "source"}
 
 
 class NetActionError(Exception):
@@ -169,6 +173,8 @@ def _destination(type_id, d):
     it cannot be read."""
     if not isinstance(d, dict):
         return None
+    if type_id == "calendar":
+        return ("calendar",)         # the address stays with the key it was set on
     if type_id == "http":
         try:
             parts = urlsplit(_text(d, "url").strip())
@@ -227,34 +233,73 @@ def _keep_one(new, old):
     return dict(new,action=json.dumps(d, ensure_ascii=False))
 
 
-def keep_secrets(new, old):
-    """A copy of the action dict `new` (type, action, and the chain under
-    "actions" or "extra" and the "double" press) in which every "<hidden>"
-    secret is replaced by the one in `old`, the stored action of the same key
-    (the same position in a chain), when it goes to the same destination
-    (same_destination). Nothing stored, or another destination: the secret
-    becomes empty."""
-    if not isinstance(new, dict):
-        return new
-    old = old if isinstance(old, dict) else {}
-    out = _keep_one(new, old)
-    out = dict(out)
-    for sub in ("double", "hold", "release", "toggle"):
-        if isinstance(out.get(sub), dict):
-            out[sub] = _keep_one(out[sub], old.get(sub))
-    for chain in ("actions", "extra"):
-        steps = out.get(chain)
-        if isinstance(steps, list):
-            olds = old.get("actions") if isinstance(old.get("actions"), list) else []
-            out[chain] = [_keep_one(s, olds[i] if i < len(olds) else None)
-                          if isinstance(s, dict) else s for i, s in enumerate(steps)]
+def _matches(new, old):
+    """True when `old` is the stored counterpart of the net step `new`: the
+    same type and the same destination."""
+    if not isinstance(new, dict) or not isinstance(old, dict):
+        return False
+    t = new.get("type")
+    if t not in SECRET_FIELD or old.get("type") != t:
+        return False
+    try:
+        return same_destination(t, _load(old["action"]), _load(new["action"]))
+    except (NetActionError, KeyError, TypeError):
+        return False
+
+
+def _aligned(news, olds):
+    """The members of `olds` ordered so that each one stands at the index of
+    the member of `news` it belongs to: the one at the same index when it goes
+    to the same destination, else the first one that does (steps that were
+    reordered), else the one at the same index."""
+    olds = olds if isinstance(olds, list) else []
+    out = []
+    for i, n in enumerate(news):
+        same = olds[i] if i < len(olds) else None
+        if not _matches(n, same):
+            for o in olds:
+                if _matches(n, o):
+                    same = o
+                    break
+        out.append(same)
     return out
 
 
-def blank_secrets(action):
+def keep_secrets(new, old):
+    """A copy of the action dict `new` (type, action, and everything nested
+    in it: chain, double press, states, menu items) in which every "<hidden>"
+    secret is replaced by the one in `old`, the stored action of the same key
+    (the same position in a list, or the member of that list that goes to the
+    same destination), when it goes to the same destination (same_destination).
+    Nothing stored, or another destination: the secret becomes empty."""
+    if not isinstance(new, dict):
+        return new
+    old = old if isinstance(old, dict) else {}
+    out = dict(_keep_one(new, old))
+    al = dict(old)
+    for f in key_tree.LIST_FIELDS:
+        if isinstance(out.get(f), list):
+            src = "actions" if f == "extra" else f
+            al[src] = _aligned(out[f], old.get(src))
+    om = old.get("menu") if isinstance(old.get("menu"), dict) else {}
+    menu = out.get("menu")
+    if isinstance(menu, dict) and isinstance(menu.get("items"), list):
+        al["menu"] = dict(om, items=_aligned(menu["items"], om.get("items")))
+    return key_tree.map_children(out, keep_secrets, al)
+
+
+def blank_calendar(action):
+    """A copy of the action dict with every calendar address emptied (an
+    imported pad must not bring one in), chains, menu items and set_key
+    targets included."""
+    return blank_secrets(action, ("calendar",))
+
+
+def blank_secrets(action, types=None):
     """A copy of the action dict with every secret emptied (a shared pad
     file must not carry a token): the type's secret field, in the key's
-    action, its double press, its chain and the action a set_key writes."""
+    action and everything nested in it, and the action a set_key writes.
+    `types`: only the secrets of those action types (None: all of them)."""
     if not isinstance(action, dict):
         return action
 
@@ -271,7 +316,7 @@ def blank_secrets(action):
                 return a
             return dict(a, action=json.dumps(one(target, depth + 1), ensure_ascii=False))
         field = SECRET_FIELD.get(a.get("type"))
-        if field is None or not isinstance(a.get("action"), str):
+        if field is None or not isinstance(a.get("action"), str) or (types is not None and a.get("type") not in types):
             return a
         try:
             d = _load(a["action"])
@@ -280,14 +325,10 @@ def blank_secrets(action):
         d[field] = ""
         return dict(a, action=json.dumps(d, ensure_ascii=False))
 
-    out = dict(one(action))
-    for sub in ("double", "hold", "release", "toggle"):
-        if isinstance(out.get(sub), dict):
-            out[sub] = one(out[sub])
-    for chain in ("actions", "extra"):
-        if isinstance(out.get(chain), list):
-            out[chain] = [one(s) if isinstance(s, dict) else s for s in out[chain]]
-    return out
+    def rec(a, depth=0):
+        return key_tree.map_children(one(a), lambda c, _o: rec(c, depth + 1) if depth < key_tree.MAX_DEPTH else dict(c, type="none", action=""))
+
+    return rec(action)
 
 
 # ── Macro steps ──────────────────────────────────────────────────────────────

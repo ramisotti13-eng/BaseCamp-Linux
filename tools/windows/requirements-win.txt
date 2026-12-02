@@ -20,3 +20,5 @@ winrt-Windows.Foundation==3.2.1
 winrt-Windows.Foundation.Collections==3.2.1
 winrt-Windows.Media.Control==3.2.1
 winrt-Windows.Storage.Streams==3.2.1
+# Time zones for the calendar keys: Windows has no tz database (core/livekeys/ics.py).
+tzdata==2025.2

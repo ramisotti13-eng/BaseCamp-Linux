@@ -40,8 +40,13 @@ class DisplayPadView:
         self._svc.push_plugin_image(key_index, pil_image)
 
 
+API_FORMS = 1     # register_action_type(form=, legacy=) is known
+
+
 class PluginContext:
     """Passed to every plugin on instantiation. Wraps app internals."""
+
+    api_forms = API_FORMS     # a plugin asks getattr(ctx, "api_forms", 0)
 
     def __init__(self, app, plugin_manager):
         self._app = app
@@ -315,7 +320,8 @@ class PluginContext:
 
     # ── Action registration ───────────────────────────────────────────────────
 
-    def register_action_type(self, type_id, label, handler, value_options=None):
+    def register_action_type(self, type_id, label, handler, value_options=None,
+                            form=None, legacy=False):
         """Register a new button action type.
         type_id: internal name (e.g. "led_notify")
         label:   display name (e.g. "LED Notification")
@@ -326,10 +332,20 @@ class PluginContext:
                        prefilled with those values instead of a plain text entry.
                        Called each time the editor opens so it can reflect
                        live system state (e.g. mounted filesystems).
+        form:    optional callable() returning a value-form spec (see
+                 core/plugin_forms.py and docs/PLUGINS.md): linked dropdowns, a
+                 slider, a colour field. The key's value becomes the JSON the
+                 form builds. Answer from memory, never from the network.
+        legacy:  True hides the type from the action menu except on a key that
+                 already has it (the handler keeps running).
+        A handler may raise core.plugins.KeyActionError(reason) or return a
+        short string to say the key failed (the key flashes red).
         """
         self._pm._action_types[type_id] = {
             "label": label,
             "handler": handler,
             "owner": getattr(self._pm, "_loading_pid", None),
             "value_options": value_options,
+            "form": form,
+            "legacy": bool(legacy),
         }

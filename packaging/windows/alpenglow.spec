@@ -40,7 +40,7 @@ import importlib.util
 import os
 import sys
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 from PyInstaller.utils.win32 import versioninfo as vi
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, '..', '..'))
@@ -84,7 +84,7 @@ _WEB_HIDDEN = ['webview', 'webview.platforms.winforms', 'webview.platforms.edgec
 _WIN_HIDDEN = ['hid', 'comtypes', 'comtypes.client', 'pystray._win32',
                'winrt.runtime', 'winrt.system', 'winrt.windows.foundation',
                'winrt.windows.foundation.collections', 'winrt.windows.media.control',
-               'winrt.windows.storage.streams'] + collect_submodules('pycaw')
+               'winrt.windows.storage.streams', 'tzdata'] + collect_submodules('pycaw')
 
 # The classic interface (gui_classic, loaded by gui._load_classic only when it
 # starts) and what the Linux spec names besides.
@@ -137,7 +137,7 @@ _APP_DATAS = _BUNDLE_VERSION + [
     (_src('CHANGELOG.md'), '.'),
     (_src('plugins'), 'plugins'),
     (_src('ui_web', 'static'), 'ui_web/static'),
-]
+] + collect_data_files('tzdata')  # zoneinfo has no zones on Windows without it
 
 ICON = _src('resources', 'app_icon.ico')
 

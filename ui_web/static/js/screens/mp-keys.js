@@ -5,8 +5,13 @@ import * as devices from "../devices.js";
 import { h, clear, toast, makeScope, confirmDialog } from "../ui.js";
 import { frame, statusBar, loadTypes, padPhoto, drawPad, errText, NUM_KEYS } from "./mp-common.js";
 import * as sys from "../system-check.js";
+import { stepList, runOptions } from "../step-list.js";
+import { groupedTypeOptions } from "../key-action-form.js";
 
 let scope = null;
+
+// The error text of a refused command: its code's own message when there is one (dp_error_<code>).
+const errMsg = (r) => { const k = r && r.code ? "dp_error_" + r.code : ""; return k && t(k) !== k ? t(k) : r.error; };
 
 export async function mount(el) {
   scope = makeScope();
@@ -35,7 +40,7 @@ export async function mount(el) {
       key: (i) => {
         const a = act(i), on = assigned(i);
         const typ = on ? typeLabel(a.type) : t("dp_key_empty");
-        return { assigned: on, text: on ? typeLabel(a.type).slice(0, 9) : "",
+        return { assigned: on, text: on ? typeLabel(a.type) : "",
           aria: "M" + (i + 1) + ": " + typ + (a.action ? " " + a.action : "") };
       },
       onSelect: selectKey, onClear: clearKey });
@@ -63,7 +68,7 @@ export async function mount(el) {
   }
 
   // ── inspector ────────────────────────────────────────────────────────────
-  const makeDraft = (i) => ({ type: act(i).type || "none", value: act(i).action || "" });
+  const makeDraft = (i) => ({ type: act(i).type || "none", value: act(i).action || "", steps: act(i).actions || [], run: act(i).run || {} });
 
   /** The value control for one type. Returns {el, get()}. */
   function valueEditor(typeId, value, onInput) {
@@ -100,8 +105,8 @@ export async function mount(el) {
     const i = S.sel, d = S.draft;
     let valEd;
     const valHost = h("div");
-    const typeSel = h("select", { class: "field", id: "ins-type", "aria-label": t("dp_insp_action") });
-    for (const x of S.types) typeSel.append(h("option", { value: x.id }, x.label));
+    const typeSel = h("select", { class: "field", id: "ins-type", "aria-label": t("dp_on_press") });
+    groupedTypeOptions(S.types, (x) => h("option", { value: x.id }, x.label)).forEach((n) => typeSel.append(n));
     const missing = !typeOf(d.type);
     if (missing) typeSel.append(h("option", { value: d.type }, d.type));
     typeSel.value = d.type;
@@ -119,11 +124,17 @@ export async function mount(el) {
     }
     buildVal();
 
+    // The steps after the key's own action: the shared list (js/step-list.js), with the catalogue's value kinds.
+    const sctx = { types: S.types.map((x) => ({ id: x.id, label: x.label, kind: x.kind === "text" && x.browse ? (x.browse === "folder" ? "folder" : "file") : x.kind,
+      options: x.options, placeholder: x.hint })), pages: [], newPage: false, onPicture: null };
+    const stp = stepList(sctx, { steps: d.steps, onChange: () => { S.dirty = true; } });
+    const run = runOptions(d.run, () => { S.dirty = true; }, stp);
+
     const apply = h("button", { class: "cta inline", type: "button", onclick: async () => {
       apply.disabled = true;
-      const r = await bc.call("macropad.set_action", { index: i, type_id: d.type, value: valEd.get() });
+      const r = await bc.call("macropad.set_action", { index: i, type_id: d.type, value: valEd.get(), steps: stp.value(), run: run.value() });
       apply.disabled = false;
-      if (!r.ok) return toast(t("mp_save_failed", { err: r.error }), "err");
+      if (!r.ok) return toast(t("mp_save_failed", { err: errMsg(r) }), "err");
       toast(t("mp_act_saved", { k: i + 1 }), "ok");
       S.dirty = false;
       await loadActions();
@@ -133,12 +144,13 @@ export async function mount(el) {
 
     inspHost.append(h("div", { class: "inspector" },
       h("div", { class: "head" }, h("span", { class: "acc" }), h("h3", { class: "t h", style: "margin:0;font-weight:400" }, t("mp_key_title", { n: i + 1 })),
-        h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key"))),
+        // like the DisplayPad's: Apply beside "clear key" in the head
+        h("div", { class: "headacts" }, h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key")), apply)),
       h("div", { class: "grid2" },
-        h("div", null, h("label", { class: "lab", for: "ins-type" }, t("dp_insp_action")), typeSel, hintHost),
+        h("div", null, h("label", { class: "lab", for: "ins-type" }, t("dp_on_press")), typeSel, hintHost),
         h("div", null, h("label", { class: "lab", for: "ins-val" }, t("dp_insp_value")), valHost),
-        missing ? h("div", { class: "wide help" }, t("mp_type_missing", { type: d.type })) : null),
-      h("div", { class: "actions" }, apply)));
+        missing ? h("div", { class: "wide help" }, t("mp_type_missing", { type: d.type })) : null,
+        stp.el, run.el)));
   }
 
   // ── photo: used only when its source file has a hotspot table here ───────

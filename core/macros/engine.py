@@ -124,6 +124,10 @@ def run_step(inj, atype, value, stop_event=None, wait=False):
         scene_step(value)
     elif atype == "audio_output":
         audio_step(value)
+    elif atype == "window":
+        window_step(value)
+    elif atype in ("sound", "sound_stop"):
+        sound_step(atype, value)
 
 
 def profile_step(value):
@@ -165,6 +169,30 @@ def audio_step(value):
         audio_keys.run(value)
     except Exception as e:                                       # noqa: BLE001
         print("[Macro] sound output step failed: %s" % e)
+
+
+def window_step(value):
+    """A "Window" step (core/window_keys.py), on the macro's own thread. A
+    refusal is printed and does not stop the macro."""
+    from core import window_keys
+    try:
+        window_keys.run(value)
+    except Exception as e:                                       # noqa: BLE001
+        print("[Macro] window step failed: %s" % e)
+
+
+def sound_step(atype, value):
+    """A "Sound" or "Stop sounds" step (core/sound_keys.py). The player runs
+    on its own, so the macro goes on at once. A problem is printed and does
+    not stop the macro."""
+    from core import sound_keys
+    try:
+        if atype == "sound":
+            sound_keys.run(value)
+        else:
+            sound_keys.run_stop(value)
+    except Exception as e:                                       # noqa: BLE001
+        print("[Macro] sound step failed: %s" % e)
 
 
 def openrgb_step(value):

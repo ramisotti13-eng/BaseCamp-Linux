@@ -296,6 +296,34 @@ class Shell:
             kw["x"], kw["y"] = x, y
         return kw
 
+    def place_on_screens(self, screens, window=None, qt=True):
+        """The remembered place, checked against the screens ((x, y, w, h),
+        the first the primary one, read once the QApplication exists). A
+        window that would lie on no screen (a monitor taken away) moves onto
+        the nearest one. Qt's pywebview adds the primary screen's origin to
+        the x and y it is given, but the moved events (and so the saved
+        place) are in desktop coordinates: with the primary not at 0,0 (a
+        screen to the left of it) the window came back shifted by that
+        origin, #131. Returns the (x, y) given to the window, or None."""
+        window = window or self.window
+        x, y = self._pos
+        if window is None or x is None or y is None or not screens:
+            return None
+        from ui_web.pad_windows import clamp_geometry
+        w, h = self._size
+        x, y, w, h = clamp_geometry(x, y, w, h, list(screens))
+        if x is None:
+            return None
+        self._size, self._pos = (w, h), (x, y)
+        ox, oy = (screens[0][0], screens[0][1]) if qt else (0, 0)
+        try:
+            window.initial_x, window.initial_y = x - ox, y - oy
+            window.initial_width, window.initial_height = w, h
+        except Exception:
+            log.exception("placing the window failed")
+            return None
+        return x - ox, y - oy
+
     def remember_window(self):
         """The setting "Fenstergröße merken" (default on): off, the window
         opens at the default size every start and nothing is written."""

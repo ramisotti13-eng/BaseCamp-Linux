@@ -4,12 +4,12 @@
 //
 //   statusLook(kind, state, label) -> SVG element
 //
-// kind: mic_mute speaker_mute caps_lock num_lock obs_record obs_stream.
+// kind: mic_mute speaker_mute caps_lock num_lock obs_record obs_stream discord_mute discord_deaf.
 // state: on (muted, recording, streaming, lock active), off, unavailable.
 
 const NS = "http://www.w3.org/2000/svg";
 const RED = "#eb4040", GREEN = "#46d278", GREY = "#6e7280", NEUTRAL = "#969cb0", BG = "#0c0e14";
-const ALERT = ["mic_mute", "speaker_mute", "obs_record", "obs_stream"];
+const ALERT = ["mic_mute", "speaker_mute", "obs_record", "obs_stream", "discord_mute", "discord_deaf"];
 
 export function statusColor(kind, state) {
   if (state !== "on" && state !== "off") return GREY;
@@ -37,9 +37,13 @@ function arc(cx, cy, rx, ry, a0, a1, col, w = 3) {
 function symbol(kind, col, slash) {
   const g = el("g");
   const fill = { fill: col };
-  if (kind === "mic_mute") {
+  if (kind === "mic_mute" || kind === "discord_mute") {
     g.append(el("rect", { x: 45, y: 27, width: 12, height: 20, rx: 6, ...fill }),
       arc(51, 45, 12, 11, 0, 180, col), el("line", { x1: 51, y1: 56, x2: 51, y2: 60, stroke: col, "stroke-width": 3 }));
+  } else if (kind === "discord_deaf") {
+    // a headset: the band over two ear cups
+    g.append(arc(51, 42, 15, 15, 180, 360, col, 4),
+      el("rect", { x: 33, y: 42, width: 9, height: 14, rx: 3, ...fill }), el("rect", { x: 60, y: 42, width: 9, height: 14, rx: 3, ...fill }));
   } else if (kind === "speaker_mute") {
     g.append(el("polygon", { points: "34,37 42,37 52,29 52,55 42,47 34,47", ...fill }));
     if (!slash) g.append(arc(56, 42, 6, 9, -55, 55, col), arc(61, 42, 8, 14, -55, 55, col));
@@ -70,6 +74,6 @@ export function statusLook(kind, state, label) {
   lab.textContent = label || "";
   svg.append(el("rect", { width: 102, height: 102, fill: BG }),
     el("circle", { cx: 51, cy: 42, r: 28.5, fill: "none", stroke: col, "stroke-width": 5 }),
-    symbol(kind, col, state === "on" && (kind === "mic_mute" || kind === "speaker_mute")), lab);
+    symbol(kind, col, state === "on" && ["mic_mute", "speaker_mute", "discord_mute", "discord_deaf"].includes(kind)), lab);
   return svg;
 }

@@ -12,6 +12,8 @@ import { initSearch, openSearch } from "./search.js";
 import * as syscheck from "./system-check.js";
 import * as features from "./features.js";
 import { FEATURE_PAGES } from "./feature-pages.js";
+import { startWindowResize, filled } from "./window-resize.js";
+import { startWindowDrag } from "./window-drag.js";
 
 // `need` says who may open a route on a paired phone (bc.remote): "pads" every phone, "menu" only with
 // the box "Phones may use the whole menu", "pc" never (the page says "Only at the PC"). Default "menu".
@@ -53,9 +55,12 @@ export const ROUTES = [
   { re: /^settings\/obs$/, tab: null, gear: true, load: () => import("./screens/set-obs.js") },
   { re: /^settings\/scenes$/, tab: null, gear: true, feature: "scenes", load: () => import("./screens/set-scenes.js") },
   { re: /^settings\/effects$/, tab: null, gear: true, feature: "effects", load: () => import("./screens/set-effects.js") },
+  { re: /^settings\/notify-keys$/, tab: null, gear: true, need: "menu", feature: "notify_keys", load: () => import("./screens/set-notify-keys.js") },
   { re: /^settings\/companion$/, tab: null, gear: true, need: "pc", feature: "companion", load: () => import("./screens/set-companion.js") },
   { re: /^settings\/homeassistant$/, tab: null, gear: true, need: "pc", feature: "homeassistant", load: () => import("./screens/set-homeassistant.js") },
+  { re: /^settings\/discord$/, tab: null, gear: true, need: "pc", feature: "discord", load: () => import("./screens/set-discord.js") },
   { re: /^settings\/features$/, tab: null, gear: true, need: "pc", load: () => import("./screens/set-features.js") },
+  { re: /^settings\/downloads$/, tab: null, gear: true, need: "pc", feature: "downloads", load: () => import("./screens/set-downloads.js") },
   { re: /^settings\/plugins$/, tab: null, gear: true, need: "pc", load: () => import("./screens/set-plugins.js") },
   { re: /^settings\/remote$/, tab: null, gear: true, need: "pc", load: () => import("./screens/set-remote.js") },
   { re: /^settings\/system$/, tab: null, gear: true, need: "pc", load: () => import("./screens/set-system.js") },
@@ -85,6 +90,13 @@ function refused(route) {
 
 /** The page of a switched-off feature: what it is, and the way to switch it on (at the PC). */
 function featureOff(route) {
+  const row = (features.state() || []).find((f) => f.id === route.feature);
+  if (row && row.later) {
+    return h("div", { class: "soon phone-refused" },
+      h("div", null,
+        h("h1", { class: "h" }, t("feat_page_off", { name: features.label(route.feature) })),
+        h("p", null, t("feat_later"))));
+  }
   return h("div", { class: "soon phone-refused" },
     h("div", null,
       h("h1", { class: "h" }, t("feat_page_off", { name: features.label(route.feature) })),
@@ -151,11 +163,9 @@ async function navigate() {
     view.append(h("div", { class: "soon" }, h("p", null, String((e && e.message) || e))));
   }
   view.focus({ preventScroll: true });
-  // The narrow layout's rail is a row of tabs: the page's own tab in sight.
-  if (NARROW.matches) {
-    const on = view.querySelector(".rail a.on");
-    if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
-  }
+  // The rail of a short window scrolls (a column on the desktop, a row of tabs on a phone): the page's own tab in sight.
+  const onTab = view.querySelector(".rail a.on");
+  if (onTab) onTab.scrollIntoView({ block: "nearest", inline: "center" });
   focusPending();
 }
 
@@ -253,6 +263,7 @@ function renderGearBadge() {
 
 let announcedUpdate = null;   // version the toast has been shown for
 let waitingPlugins = false;   // an announcement waits for the window to come back
+let announcedPlugins = 0;     // the count the toast was shown for (the same count is not said again)
 
 function announceUpdate() {
   const u = shell.state.update;
@@ -264,11 +275,13 @@ function announceUpdate() {
 
 function announcePlugins() {
   const n = shell.state.plugins;
-  if (!n) { waitingPlugins = false; return; }
+  if (!n) { waitingPlugins = false; announcedPlugins = 0; return; }
   if (!shell.state.visible) { waitingPlugins = true; return; }
   waitingPlugins = false;
+  if (n === announcedPlugins) return;
+  announcedPlugins = n;
   toast(t(n === 1 ? "plugin_updates_one" : "plugin_updates_many", { n }), "ok",
-    { ms: 15000, action: { label: t("plugin_updates_show"), fn: () => { location.hash = "#/settings/plugins"; } } });
+    { ms: 8000, action: { label: t("plugin_updates_show"), fn: () => { location.hash = "#/settings/plugins"; } } });
 }
 
 // After an update: once, "Updated to X" with the way to its notes. Shown when
@@ -324,7 +337,7 @@ function renderWindowControls() {
     win.append(
       btn("gear", "gear", t("shell_settings"), () => { location.hash = "#/settings"; }),
       btn("win-min", "min", t("shell_minimize"), () => bc.win.minimize()),
-      btn("win-max", "max", t("shell_maximize"), () => bc.win.toggleMaximize()),
+      btn("win-max", "max", t("shell_maximize"), () => bc.win.toggleMaximize(filled())),
       btn("win-close", "close", t("shell_close"), () => bc.win.close()),
     );
   }
@@ -361,6 +374,8 @@ async function start() {
   document.getElementById("nav").addEventListener("click", (e) => { if (e.target.closest("a")) toggleDrawer(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("drawer")) toggleDrawer(false); });
   renderWindowControls();
+  startWindowResize();   // the frameless window gets edges to drag (#123)
+  startWindowDrag();     // the top bar moves it by the pointer's distance (#131)
   initSearch({ matchRoute, routeAllowed, phone: () => !!bc.remote });   // the box and Ctrl+K (js/search.js)
   startProfileToasts();   // "<name> is now the active ... profile", migration notes
   safety.start();   // the left-button confirmation can come up on any screen

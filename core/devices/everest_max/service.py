@@ -2116,7 +2116,7 @@ class EverestMaxService(PresetCommands, Service):
     def _plugin_types(self):
         pm = getattr(self.app.service("plugins"), "manager", None)
         try:
-            return {tid for tid, _label in pm.get_action_type_labels()} if pm is not None else set()
+            return set(pm.get_action_type_ids()) if pm is not None else set()
         except Exception:
             return set()
 

@@ -31,6 +31,7 @@ import queue
 import threading
 import time
 
+from core import key_steps
 from core.commands import CommandError
 from core.service import Service
 from devices.macropad import controller as mp
@@ -42,7 +43,7 @@ NUM_KEYS = mp.NUM_KEYS
 #: Action types this device offers: the DisplayPad's minus everything that
 #: needs a screen or a page (no image, no page switch, no key redefinition).
 ACTION_TYPES = ["none", "shell", "url", "folder", "app", "obs", "macro",
-                "keypress", "text", "audio_output", "media"]
+                "keypress", "text", "audio_output", "media", "window", "sound", "sound_stop"]
 
 #: Which controls an effect reads: (speed, colour 1, colour 2, direction).
 #: Sending a colour to an effect that ignores it is harmless, but offering a
@@ -119,11 +120,14 @@ class MacroPadService(Service):
         self.retry_s = self.RETRY_S
         self._press_handler = None
         self._own_actions = None
+        #: Step lists with pauses run on the core scheduler.
+        self._steps = key_steps.StepRunner(app.scheduler, self._run_step)
         #: set_present() starts and stops the worker itself; an interface
         #: that does that on the presence event turns this off.
         self.worker_follows_presence = True
 
     def stop(self):
+        self._steps.cancel_all()
         self.stop_worker()
 
     # ── Presence and the worker ──────────────────────────────────────────────
@@ -330,7 +334,20 @@ class MacroPadService(Service):
     def run_key(self, index):
         """Run what key `index` is bound to, as if it had been pressed."""
         action = self._actions[index] if 0 <= index < len(self._actions) else {}
-        return self.run_action(action.get("type", "none"), action.get("action", ""))
+        steps = key_steps.steps_of(action) if action else []
+        if len(steps) > 1 and key_steps.total_delay_ms(steps) > 0:
+            self.app.scheduler.call_soon(self._steps.start, index, index, steps,
+                                         key_steps.run_options(action))
+            return "steps"
+        code = self.run_action(action.get("type", "none"), action.get("action", ""))
+        for step in steps[1:]:
+            self.run_action(step.get("type", "none"), step.get("action", ""))
+        return code
+
+    def _run_step(self, step, run):
+        """The StepRunner's callback: one step. False when it failed."""
+        return self.run_action(step.get("type", "none"),
+                               step.get("action", "")) not in key_steps.FAIL_CODES
 
     def run_action(self, type_id, value):
         """Run one action as a key of this pad, through the shared dispatcher."""
@@ -352,9 +369,12 @@ class MacroPadService(Service):
         """[{"type", "action"}] for M1 to M12 (a copy)."""
         return [dict(a) for a in self._actions]
 
-    def set_action(self, index, type_id, value=""):
+    def set_action(self, index, type_id, value="", steps=None, run=None):
         """Bind key `index` (0-11). A key that does nothing carries no
-        leftover text; the value is trimmed.
+        leftover text; the value is trimmed. `steps` is the list after the
+        key's own action ({type, action, delay_ms?}; None keeps the stored
+        one, StepError when it breaks the rules), `run` its options
+        ({again, on_error}; None keeps them, {} resets).
 
         Returns True when the binding changed (it is then saved), False when
         it was already that. A failed save raises, with the new binding in
@@ -366,8 +386,22 @@ class MacroPadService(Service):
         type_id = str(type_id or "none")
         pending = {"type": type_id,
                    "action": "" if type_id == "none" else str(value or "").strip()}
-        if pending == self._actions[index]:
+        old = self._actions[index]
+        if steps is None:
+            extra = key_steps.clean_steps(old.get("actions"), strict=False)
+        else:
+            extra = key_steps.clean_steps(steps, strict=True)
+        if run is None:
+            opts = key_steps.clean_run(old.get("run"))
+        else:
+            opts = key_steps.clean_run(run)
+        if type_id != "none" and extra:
+            pending["actions"] = extra
+        if type_id != "none" and opts:
+            pending["run"] = opts
+        if pending == old:
             return False
+        self._steps.cancel(index)       # a list of the old binding stops
         self._actions[index] = pending
         _config()._save_macropad_actions(self._actions)
         self.publish("actions_changed", index=index)
@@ -583,11 +617,13 @@ class MacroPadService(Service):
             raise CommandError("the MacroPad is not connected")
 
     def commands(self):
-        def set_action(index, type_id, value=""):
+        def set_action(index, type_id, value="", steps=None, run=None):
             try:
-                return {"changed": self.set_action(index, type_id, value)}
+                return {"changed": self.set_action(index, type_id, value, steps=steps, run=run)}
             except IndexError as e:
                 raise CommandError(str(e)) from None
+            except key_steps.StepError as e:
+                raise CommandError("set_action: %s" % e, code=e.code) from None
 
         def update_lighting(effect=None, brightness=None, speed=None,
                             direction=None, color1=None, color2=None):

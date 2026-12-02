@@ -13,6 +13,7 @@ import { openImageEditor } from "../image-editor.js";
 import { TEXT_FONTS_FALLBACK, textLayer, textButton } from "../key-text.js";
 import { FN_ICON, kidOfCode, stateOf, listKeys } from "../keybind.js";
 import * as sys from "../system-check.js";
+import { pluginFormEditor, defaultValue } from "../plugin-form.js";
 
 // A typed value (URL, path) goes to the core this long after the last key.
 const TYPE_MS = 600;
@@ -70,7 +71,8 @@ export async function mount(el) {
     const add = (kid, badge, name) => { if (kid != null) S.info.set(kid, { badge, name: name || badge, order: n++ }); };
     for (const k of rows(core)) add(k.kid, keyName(k, false, kbd.legends, german, k.label === "Alt" && k.x > mid));
     for (const k of rows(pad)) add(k.kid, keyName(k, true, kbd.legends, german, false));
-    for (const d of L.dkeys) add(d.kid, d.label, "SW" + (d.idx + 1) + "(" + d.label + ")");
+    // a D-key by its name on the keyboard, not the firmware's "SW1(D1)"
+    for (const d of L.dkeys) add(d.kid, d.label, t("emk_dkey_name", { n: d.label }));
     for (const b of (L.dock && L.dock.buttons) || []) add(b.kid, t("em_dock_name_" + b.name));
   }
   const nameOf = (kid) => (S.info.get(kid) || { name: String(kid) }).name;
@@ -92,13 +94,15 @@ export async function mount(el) {
     return !info || info.app || (b.function === "os" && ((S.cat.app_choices || {}).os || []).includes(b.value));
   };
   const choiceLabel = (fn, v) => (fn === "hotkey" ? String(v).toUpperCase() : t("emk_" + fn + "_" + v));
-  const optionLabel = (fn, v) => { const o = ((typeOf(fn) || {}).options || []).find((x) => String(x.value) === String(v)); return o ? o.label : v; };
+  // a macro that was deleted since: say so instead of showing its internal id
+  const optionLabel = (fn, v) => { const o = ((typeOf(fn) || {}).options || []).find((x) => String(x.value) === String(v)); return o ? o.label : fn === "macro" ? t("emk_macro_gone") : v; };
   const keyLabel = (kid) => (kid >= 230 && kid <= 241 ? "F" + (kid - 217) : nameOf(kid));
   function summary(b) {
     if (!b || b.function === "default") return t("emk_fn_default");
     const fn = b.function, info = fnInfo(fn), label = fnLabel(fn);
     if (info && info.choices.length) return label + ": " + choiceLabel(fn, b.value);
     if (fn === "shortcut") return b.value == null ? label : label + ": " + [...(b.mods || []).map((m) => t("emk_mod_" + m)), keyLabel(b.value)].join(" + ");
+    if ((typeOf(fn) || {}).kind === "pform") return label;
     if (fn === "macro" || fn === "obs" || (typeOf(fn) || {}).options) return label + (b.value ? ": " + optionLabel(fn, b.value) : "");
     return label + (b.value ? ": " + b.value : "");
   }
@@ -215,7 +219,8 @@ export async function mount(el) {
   function fnItems(kid) {
     const own = dkeyIndex(kid) >= 0 || isDock(kid);
     const items = S.cat.functions.map((f) => ({ id: f.id, label: t("emk_fn_" + f.id), icon: FN_ICON[f.id] }));
-    const plugins = S.types.filter((x) => x.plugin && !PAD_ONLY.has(x.id));
+    const curFn = (S.keys[kid] || {}).function;
+    const plugins = S.types.filter((x) => x.plugin && !PAD_ONLY.has(x.id) && (!x.legacy || x.id === curFn));
     plugins.forEach((x, n) => items.push({ id: x.id, label: x.label || x.id, icon: FN_ICON.plugin, group: n === 0 ? t("dp_plugins_group") : null }));
     const cur = (S.keys[kid] || {}).function;
     // An action D1-D4 or a dock button had before (shell, key press, text) stays choosable on it.
@@ -337,6 +342,18 @@ export async function mount(el) {
     if (fn === "app") return [textField("kb-val", "emk_path", b, "any")];
     if (fn === "folder") return [textField("kb-val", "emk_path", b, "folder")];
     const e = typeOf(fn) || {};
+    if (e.kind === "pform" && e.form) {
+      // debounced and quiet like a typed value: a slider being dragged or a list being picked keeps its focus
+      const ed = pluginFormEditor(e.form, b.value, () => writeSoon({ function: fn, value: ed.get().value }), "kb-val", {
+        reload: async () => {
+          const r = await bc.call("displaypad.action_types");
+          if (r && r.ok && Array.isArray(r.types)) S.types = r.types.filter((x) => x && x.id);   // the next key sees it too
+          const ne = r && r.ok && Array.isArray(r.types) ? r.types.find((x) => x.id === fn) : null;
+          return ne && ne.form ? ne.form : null;
+        } });
+      ed.el.addEventListener("focusout", flushTyped);
+      return [field("kb-val", "dp_insp_value", ed.el)];
+    }
     if (e.options && e.options.length) {
       return [selectField("kb-val", fn === "macro" ? "emk_fn_macro" : "dp_insp_value",
         e.options.map((o) => ({ value: String(o.value), label: o.label })), b.value, (v) => write({ function: fn, value: v }))];
@@ -437,6 +454,7 @@ export async function mount(el) {
       const f = panelHost.querySelector("#kb-key"); if (f) f.focus();
       return null;
     }
+    if (e.kind === "pform" && e.form) return write({ function: fn, value: defaultValue(e.form) });
     if (e.options && e.options.length) return write({ function: fn, value: String(e.options[0].value) });
     // A URL, a path or a macro to be picked: written with the first character typed (an empty one
     // would do nothing, and on a main key it would hold an F-key).
@@ -492,7 +510,11 @@ export async function mount(el) {
     loadKeyboardInfo(), loadPictures(), bc.call("displaypad.fonts")]);
   if (!scope.alive) return;
   if (cat && cat.ok) S.cat = cat;
-  if (tyr && tyr.ok && Array.isArray(tyr.types)) S.types = tyr.types.filter((x) => x && x.id);
+  if (tyr && tyr.ok && Array.isArray(tyr.types)) {
+    S.types = tyr.types.filter((x) => x && x.id);
+    // a plugin's old types: named on a key that has one, not offered in the menu
+    if (Array.isArray(tyr.legacy)) S.types.push(...tyr.legacy.filter((x) => x && x.id).map((x) => ({ ...x, plugin: true, legacy: true })));
+  }
   if (fo && fo.ok && Array.isArray(fo.fonts) && fo.fonts.length) S.fonts = fo.fonts;
   S.layout = ki.layout; S.modules = ki.modules;
   buildInfo();

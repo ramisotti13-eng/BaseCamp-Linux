@@ -65,7 +65,7 @@
   .legend { gap: 10px 18px; }
   .inspector, .panel { padding: 0 14px 16px; }
   .inspector { margin-top: 16px; }
-  .inspector .head, .panel .head { height: 52px; }
+  .inspector .head, .panel .head { min-height: 52px; padding-top: 4px; padding-bottom: 4px; }
   .grid2, .e60ctl .grid2, .inspector .grid2 { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .scn-row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
   .scn-entry .field, .scn-entry select { flex: 1 1 100%; }
@@ -161,6 +161,13 @@
 @media (max-width: 1000px) and (max-height: 480px) and (orientation: landscape) {
   body.remote .vpstage { height: 72vh; }
   body.remote .mkbox { height: 78vh; }
+}
+
+/* The key designer on a phone: a smaller symbol grid, targets of 44 px. */
+@media (max-width: 760px) {
+  body.remote .kd-grid { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); height: 30vh; }
+  body.remote .kd-emoji { width: 44px; height: 44px; }
+  body.remote .kd-range { width: 120px; }
 }
 
 /* Touch: targets of 44 px, and what a hover shows is shown always. Only on a phone (body.remote),

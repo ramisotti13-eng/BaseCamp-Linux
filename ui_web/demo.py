@@ -610,6 +610,40 @@ class NoNetwork:
 #: leaves the machine; a download writes a small plugin into a temporary folder.
 DEMO_REPO = "https://github.com/demo/basecamp-demo-plugins"
 _PLUGIN_BODY = "class Plugin:\n    def __init__(self, ctx):\n        pass\n"
+#: A stand-in for the Hue plugin's value form (Philips Hue 1.5.0): the same shape, made-up rooms and lights.
+_HUE_BODY = r'''
+class Plugin:
+    def __init__(self, ctx):
+        ctx.register_action_type("hue", "Hue", lambda v: None, form=self.form)
+        ctx.register_action_type("hue_toggle", "Hue: Toggle Light", lambda v: None, legacy=True,
+                                 value_options=lambda: [("Desk lamp", "light:1"), ("Living room", "group:1")])
+
+    def form(self):
+        targets = [("group:1", "Living room", "Rooms"), ("group:2", "Office", "Rooms"),
+                   ("light:1", "Desk lamp (Office)", "Lights"), ("light:2", "Sofa strip (Living room)", "Lights"),
+                   ("light:3", "Hall plug", "Lights")]
+        dim = ["group:1", "group:2", "light:1", "light:2"]
+        colour = ["group:1", "group:2", "light:2"]
+        return {"v": 1, "fields": [
+            {"id": "target", "kind": "select", "label": "Light or room", "required": True,
+             "options": [{"value": v, "label": l, "group": g} for v, l, g in targets]},
+            {"id": "op", "kind": "select", "label": "Action", "options": [
+                {"value": "toggle", "label": "Toggle"}, {"value": "on", "label": "Switch on"},
+                {"value": "off", "label": "Switch off"},
+                {"value": "brighter", "label": "Brighter", "when": {"target": dim}},
+                {"value": "darker", "label": "Darker", "when": {"target": dim}},
+                {"value": "bri", "label": "Brightness", "when": {"target": dim}},
+                {"value": "color", "label": "Colour", "when": {"target": colour}},
+                {"value": "scene", "label": "Scene", "when": {"target": ["group:1", "group:2"]}}]},
+            {"id": "level", "kind": "range", "label": "Brightness (percent)", "min": 1, "max": 100,
+             "default": 50, "show_when": {"op": ["bri"]}},
+            {"id": "color", "kind": "color", "label": "Colour", "default": "#FFAA33", "show_when": {"op": ["color"]}},
+            {"id": "scene", "kind": "select", "label": "Scene", "show_when": {"op": ["scene"]}, "options": [
+                {"value": "s1", "label": "Relax", "when": {"target": ["group:1"]}},
+                {"value": "s2", "label": "Movie", "when": {"target": ["group:1"]}},
+                {"value": "s3", "label": "Focus", "when": {"target": ["group:2"]}}]}],
+            "notice": "Demo bridge: made-up rooms and lights.", "tone": ""}
+'''
 #: The demo System Monitor draws a page in the window (core/plugin_pages.py):
 #: every kind of block, a value that moves every second and a picture.
 _MONITOR_BODY = r'''
@@ -691,6 +725,8 @@ DEMO_PLUGINS = [
      "Shows the time on a key and speaks it on press.", {}),
     ("demo_monitor", "Demo System Monitor", "2.1", "2.1", ["panel", "service"],
      "CPU and memory on a panel, and a page of its own in the window.", {"_body": _MONITOR_BODY}),
+    ("demo_hue", "Demo Philips Hue", "1.5.0", "1.5.0", ["action"],
+     "Lights, rooms and scenes picked from a list (a stand-in for Philips Hue).", {"_body": _HUE_BODY}),
     ("demo_needs", "Demo Needs A Package", "1.0", "1.0", ["service"],
      "Wants a Python package that is not installed here.",
      {"requires": ["demo-missing-package"]}),
@@ -757,6 +793,23 @@ class DemoPluginNet:
 def _split_plugin_url(url):
     from core.plugins import repo_branch_path
     return repo_branch_path(url)
+
+
+def demo_places(query, _lang):
+    """Open-Meteo's place search, made up: the two cities with umlauts."""
+    from core.livekeys import feeds
+    q = str(query or "").strip().casefold()
+    obj = {"results": [
+        {"name": "M\u00fcnchen", "admin1": "Bayern", "country_code": "DE", "latitude": 48.13743, "longitude": 11.57549},
+        {"name": "Z\u00fcrich", "admin1": "Z\u00fcrich", "country_code": "CH", "latitude": 47.36667, "longitude": 8.55}]}
+    obj["results"] = [r for r in obj["results"] if not q or r["name"].casefold().startswith(q[:2])]
+    return feeds.parse_places(obj)
+
+
+def demo_event(_source):
+    """The next event of a calendar, made up: one in an hour and a half."""
+    t = time.time() + 5400
+    return {"title": "Team meeting", "start": t, "end": t + 1800, "all_day": False, "running": False}
 
 
 class DemoHttp:
@@ -893,6 +946,87 @@ class DemoSessions:
 _DEMO_SESSIONS = DemoSessions()
 
 
+class DemoWindowOps:
+    """The Window key in the demo (core/window_keys.py): a KDE desktop where
+    nothing is touched. A press is printed. Snap right is greyed so the form
+    shows a reason."""
+    backend = "kwin"
+
+    def state(self):
+        from core.platform import window_ops
+        ops = {op: None for op in window_ops.WINDOW_OPS}
+        ops["snap_right"] = "kwin_failed"
+        return {"backend": self.backend, "ops": ops}
+
+    def do(self, op):
+        _say("window", op)
+        return None
+
+
+class DemoScreenCast:
+    """The ScreenCast portal in the demo (core/platform/screencast.py): the
+    picker is not shown, a 1080p source answers, no bus is touched."""
+
+    def info(self):
+        return {"version": 5, "types": ["monitor", "window"], "cursor": True, "persist": True}
+
+    def start(self, kind, restore_token=None, timeout=0):
+        _say("screencast", kind)
+        return {"node": 63, "size": (1920, 1080), "restore_token": "demo"}
+
+    def open_remote(self):
+        r, w = os.pipe()
+        os.close(w)
+        return r
+
+    def closed(self):
+        return False
+
+    def close(self):
+        pass
+
+
+class DemoCapture:
+    """A GStreamer child in the demo: a moving test picture, no process."""
+
+    def __init__(self, fd, node, out_size, on_frame, on_end, fps=10, crop=None, src_size=None, target="x"):
+        self._size, self._on_frame = tuple(out_size), on_frame
+        self._stop = threading.Event()
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True, name="demo-mirror").start()
+
+    def _run(self):
+        from PIL import Image, ImageDraw
+        n = 0
+        while not self._stop.wait(0.2):
+            img = Image.new("RGB", self._size, (20, 31, 58))
+            d = ImageDraw.Draw(img)
+            x = (n * 23) % max(1, self._size[0] - 60)
+            d.ellipse((x, self._size[1] // 3, x + 60, self._size[1] // 3 + 60), fill=(253, 157, 2))
+            d.rectangle((0, 0, self._size[0] - 1, self._size[1] - 1), outline=(0, 56, 226), width=4)
+            n += 1
+            self._on_frame(img)
+
+    def stop(self, timeout=1.0):
+        self._stop.set()
+
+
+def fence_mirror():
+    """The window-on-the-pad service without a portal, GStreamer or pad."""
+    from core.mirror import gst, service as mservice
+    gst.check = lambda *a, **k: (None if not os.environ.get("BASECAMP_DEMO_NO_GST") else
+                                 {"missing": ["pipewiresrc"], "install": dict(gst.INSTALL)})
+    gst.GstCapture = DemoCapture
+    gst.target_property = lambda *a, **k: "target-object"
+    mservice.MirrorService._new_screencast = lambda self: DemoScreenCast()
+    mservice.MirrorService._pad_present = lambda self: True
+
+
 def fence():
     """Make every way to a device below the stand-ins find nothing, and
     every way to the desktop print what it would have done."""
@@ -944,6 +1078,15 @@ def fence():
     # The player (Now Playing, the Spotify keys): nothing plays, a button is printed.
     from core.platform import media as platform_media
     platform_media.sessions = lambda: _DEMO_SESSIONS
+    # The Window key: no session bus, no KWin, no portal; a press is printed.
+    from core import window_keys
+    window_keys.set_ops(DemoWindowOps())
+    fence_mirror()
+    # Steam: the library is the demo's (seed_steam, in the demo's home); the
+    # running game too, never one that really runs on this PC.
+    from core import steam
+    steam.running = lambda *a, **k: DEMO_STEAM_RUNNING
+    steam.started_at = lambda *a, **k: _DEMO_STEAM_SINCE
     def run_actions(actions, stop_event=None):
         _say("macro with %d step(s)" % len(actions or []))
         if stop_event is not None:      # a toggle macro repeats until stopped
@@ -1002,6 +1145,49 @@ def draw_gif(path, size=102):
         frames.append(img)
     frames[0].save(path, save_all=True, append_images=frames[1:], duration=90, loop=0)
     return path
+
+
+#: The demo's Steam library: made-up games (app ids no real game has), the one that "runs".
+DEMO_STEAM_GAMES = (("9900001", "Summit Rally", (0, 56, 226)), ("9900002", "Pixel Harbour", (253, 157, 2)),
+                    ("9900003", "Night Courier", (60, 20, 90)))
+DEMO_STEAM_RUNNING = "9900001"
+_DEMO_STEAM_SINCE = time.time() - 47 * 60
+
+
+def seed_steam(home):
+    """A Steam folder in the demo's home, as Steam writes it: libraryfolders.vdf,
+    one appmanifest per game, a tool that is not a game (left out of the list)
+    and a portrait cover per game in the new librarycache layout."""
+    from PIL import Image, ImageDraw
+    root = os.path.join(home, ".local", "share", "Steam")
+    apps = os.path.join(root, "steamapps")
+    os.makedirs(apps, exist_ok=True)
+    games = list(DEMO_STEAM_GAMES) + [("1493710", "Proton Experimental", None)]
+    with open(os.path.join(apps, "libraryfolders.vdf"), "w", encoding="utf-8") as f:
+        f.write('"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t\t"apps"\n\t\t{\n' % root)
+        for appid, _n, _c in games:
+            f.write('\t\t\t"%s"\t\t"1000"\n' % appid)
+        f.write("\t\t}\n\t}\n}\n")
+    for appid, name, colour in games:
+        with open(os.path.join(apps, "appmanifest_%s.acf" % appid), "w", encoding="utf-8") as f:
+            f.write('"AppState"\n{\n\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n\t"installdir"\t\t"%s"\n'
+                    '\t"StateFlags"\t\t"4"\n}\n' % (appid, name, name))
+        if colour is None:
+            continue
+        cache = os.path.join(root, "appcache", "librarycache", appid)
+        os.makedirs(cache, exist_ok=True)
+        img = Image.new("RGB", (600, 900), _NIGHT)
+        d = ImageDraw.Draw(img)
+        for y in range(900):                       # the colour fading into the night blue
+            t = y / 899
+            d.line((0, y, 599, y), fill=tuple(int(c * (1 - t) + n * t) for c, n in zip(colour, _NIGHT)))
+        d.polygon([(0, 640), (220, 420), (360, 560), (470, 450), (600, 600), (600, 900), (0, 900)], fill=(12, 18, 36))
+        font = _font(64)
+        for i, word in enumerate(name.upper().split()):
+            box = d.textbbox((0, 0), word, font=font)
+            d.text(((600 - (box[2] - box[0])) / 2 - box[0], 120 + i * 84), word, fill=_WHITE, font=font)
+        img.save(os.path.join(cache, "library_600x900.jpg"), quality=88)
+        img.crop((0, 60, 600, 341)).resize((460, 215)).save(os.path.join(cache, "header.jpg"), quality=88)
 
 
 def _act(type_, action="", **extra):
@@ -1196,6 +1382,7 @@ def picker(home=None):
     "save" answers a new file in the demo's exports folder, "folder" a small
     plugin folder written there, anything else the newest file in the exports
     folder (what a save wrote before, so export then import works), or None.
+    "sound" answers a short tone written there.
     """
     root = os.path.join(home or _prepared, "exports")
 
@@ -1212,10 +1399,43 @@ def picker(home=None):
             with open(os.path.join(d, "__init__.py"), "w", encoding="utf-8") as f:
                 f.write(_PLUGIN_BODY)
             return d
+        if kind == "sound":
+            path = os.path.join(root, "Demo sound.wav")
+            with open(path, "wb") as f:
+                f.write(_sample_wav(1320, 0.4))
+            return path
         files = [os.path.join(root, n) for n in os.listdir(root)
                  if os.path.isfile(os.path.join(root, n))]
         return max(files, key=os.path.getmtime) if files else None
     return pick
+
+
+def _sample_wav(hz, seconds=0.6, rate=8000):
+    """A short sine tone as WAV bytes (the demo's two sample sounds)."""
+    import io
+    import math
+    import struct
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        n = int(rate * seconds)
+        w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * hz * i / rate)
+                                                      * min(1.0, (n - i) / 800.0)))
+                               for i in range(n)))
+    return buf.getvalue()
+
+
+def _seed_sounds():
+    """Two sample sounds in the demo's sounds folder, for the Sound key's list."""
+    from core import sound_files
+    for name, hz in (("Beep.wav", 880), ("Low tone.wav", 220)):
+        try:
+            sound_files.import_bytes(_sample_wav(hz), name)
+        except Exception as e:
+            print("[demo] sample sound %s: %s" % (name, e))
 
 
 def _seed_macros(app):
@@ -1340,6 +1560,7 @@ def build(version=None, plugins=True):
         raise RuntimeError("demo.prepare() has not run")
     fence()
     seed()
+    seed_steam(_prepared)
     from core.bootstrap import build_core
     from core.devices.controller_backend import ControllerBackend
     from ui_web import app_version
@@ -1365,6 +1586,11 @@ def build(version=None, plugins=True):
     fx._watcher_factory = DemoNotifications
     fx._reader_factory = DemoLevelReader
     fx._dnd = lambda: None
+    # Notification keys: the same stand-in, so the page says it listens instead of "no bus found".
+    nk = app.service("notify_keys")
+    if nk is not None:
+        nk._watcher_factory = lambda on_notify, details=None: DemoNotifications(on_notify)
+        nk._dnd = lambda: None
     runners = {"everest60": everest60, "makalu": DemoMakalu()}
     for name, dev_id in (("everest60", "everest60"), ("makalu", "makalu67")):
         svc = app.service(name)
@@ -1400,7 +1626,14 @@ def build(version=None, plugins=True):
     br.run_mail = lambda argv: _say("mail", " ".join(argv[:2] + argv[-3:])) or 0
     br.opener = lambda target: _say("open", target)
 
+    # Weather and calendar keys: places, a forecast and an event made up here (no network).
+    lk = app.service("livekeys")
+    lk._places = demo_places
+    lk._weather = lambda lat, lon: {"temp": 3.4, "code": 61, "day": True, "min": -1.2, "max": 6.0}
+    lk._calendar = demo_event
+
     _seed_macros(app)
+    _seed_sounds()
     macros = app.service("macros")
     greeting = next((uid for uid, name in macros.names().items() if name == "Greeting"), None)
     # OBS "connected" (a stand-in): its scenes are what the Streaming keys use.

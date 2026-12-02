@@ -112,6 +112,11 @@ def has_requirement(name):
         return False
 
 
+class KeyActionError(Exception):
+    """A plugin's key handler raises this (or returns a short string) to say
+    the key failed: the dispatcher reports it and the key flashes red."""
+
+
 class PluginManager:
     """Scan, load, and manage lifecycle of user plugins."""
 
@@ -325,7 +330,28 @@ class PluginManager:
 
     def get_action_type_labels(self):
         """Return list of (type_id, label) tuples."""
-        return [(tid, d["label"]) for tid, d in self._action_types.items()]
+        return [(tid, d["label"]) for tid, d in self._action_types.items()
+                if not d.get("legacy")]
+
+    def get_legacy_action_type_labels(self):
+        """(type_id, label) of the types marked legacy: not offered in the
+        menu, still run, still shown on a key that has one."""
+        return [(tid, d["label"]) for tid, d in self._action_types.items()
+                if d.get("legacy")]
+
+    def get_action_value_form(self, type_id):
+        """The sanitised value-form spec of a plugin type, or None (no form,
+        a callback that raised, or nothing usable)."""
+        entry = self._action_types.get(type_id)
+        cb = entry.get("form") if entry else None
+        if not callable(cb):
+            return None
+        try:
+            spec = cb()
+        except Exception:
+            return None
+        from core import plugin_forms
+        return plugin_forms.sanitize(spec)
 
     def get_action_handler(self, type_id):
         """Return handler callable for a plugin action type, or None."""
@@ -516,12 +542,66 @@ def home_short(path):
     return path
 
 
+#: Limits of a repository download (the whole plugin repository is one zip).
+MAX_DOWNLOAD = 50 << 20          # bytes fetched
+MAX_UNPACKED = 200 << 20         # bytes unpacked
+MAX_MEMBERS = 5000               # files in the zip
+
+
+class PluginDownloadError(Exception):
+    """A repository download that is too big or would unpack outside its folder."""
+
+
+def read_limited(resp, limit=None):
+    """All of `resp` (a file-like answer), refused past `limit` bytes."""
+    limit = MAX_DOWNLOAD if limit is None else limit
+    chunks, total = [], 0
+    while True:
+        chunk = resp.read(1 << 16)
+        if not chunk:
+            return b"".join(chunks)
+        total += len(chunk)
+        if total > limit:
+            raise PluginDownloadError("the download is bigger than %d MB" % (limit >> 20 or 1))
+        chunks.append(chunk)
+
+
+def _inside(base, name):
+    """The path `name` of a zip member under `base`, or None when it leaves it."""
+    norm = name.replace("\\", "/")
+    if norm.startswith("/") or (len(norm) > 1 and norm[1] == ":"):
+        return None
+    if any(part == ".." for part in norm.split("/")):
+        return None
+    target = os.path.realpath(os.path.join(base, norm))
+    root = os.path.realpath(base)
+    return target if target == root or target.startswith(root + os.sep) else None
+
+
+def safe_extract(zip_path, dest):
+    """Unpack `zip_path` into `dest`; refuse a member outside it, too many
+    members or too many bytes (checked before anything is written)."""
+    with zipfile.ZipFile(zip_path) as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_MEMBERS:
+            raise PluginDownloadError("the download has too many files")
+        if sum(i.file_size for i in infos) > MAX_UNPACKED:
+            raise PluginDownloadError("the download unpacks too big")
+        for info in infos:
+            if _inside(dest, info.filename) is None:
+                raise PluginDownloadError("the download has a file outside its folder: %s" % info.filename)
+        zf.extractall(dest)
+
+
 def download_repo(url):
     """Fetch the repository a plugin URL points into, as one zip.
 
     Returns (temporary directory, extracted root, path inside the repo). The
-    caller removes the directory. All published plugins live in one
-    repository, which is what lets an update of several share one download.
+    caller removes the directory; on a failure here it is removed already.
+    All published plugins live in one repository, which is what lets an
+    update of several share one download. The download is bounded
+    (MAX_DOWNLOAD, MAX_UNPACKED, MAX_MEMBERS) and unpacked only inside the
+    directory (safe_extract).
     """
     url = url.rstrip("/")
     parts = url.split("github.com/", 1)[1].split("/")
@@ -534,13 +614,17 @@ def download_repo(url):
         subpath = "/".join(parts[4:]) if len(parts) > 4 else ""
     zip_url = f"https://github.com/{owner}/{repo}/archive/refs/heads/{branch}.zip"
     tmp = tempfile.mkdtemp()
-    zip_path = os.path.join(tmp, "repo.zip")
-    req = urllib.request.Request(zip_url)
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    try:
+        zip_path = os.path.join(tmp, "repo.zip")
+        req = urllib.request.Request(zip_url)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = read_limited(resp)
         with open(zip_path, "wb") as f:
-            f.write(resp.read())
-    with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(tmp)
+            f.write(data)
+        safe_extract(zip_path, tmp)
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     return tmp, os.path.join(tmp, f"{repo}-{branch}"), subpath
 
 
@@ -557,6 +641,9 @@ def repo_branch_path(url):
 def plugin_dir_in(extracted_root, subpath):
     """Where in an extracted repository the plugin is."""
     if subpath:
+        inside = _inside(extracted_root, subpath)
+        if inside is None:
+            raise PluginDownloadError("the plugin path leaves the repository: %s" % subpath)
         return os.path.join(extracted_root, subpath)
     if os.path.isfile(os.path.join(extracted_root, "plugin.json")):
         return extracted_root

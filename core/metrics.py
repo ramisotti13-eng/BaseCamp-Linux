@@ -202,14 +202,14 @@ class GpuReader:
 
 
 class SystemSampler:
-    """The five numbers of a PC-info key, read together.
+    """The numbers of a PC-info key, read together.
 
     sample(names) -> {name: value or None} for names among cpu, ram, disk,
-    net (MB/s) and gpu; only those asked for are read. A value that cannot be
+    net (MB/s), gpu and cpu_temp (degrees Celsius); only those asked for are read. A value that cannot be
     read is None. `available()` tells which names this computer can answer.
     """
 
-    NAMES = ("cpu", "ram", "disk", "net", "gpu")
+    NAMES = ("cpu", "ram", "disk", "net", "gpu", "cpu_temp")
 
     def __init__(self, disk_path="/", psutil=None, gpu=None, min_gap=0.0, clock=time.monotonic):
         self._psutil = psutil
@@ -235,7 +235,21 @@ class SystemSampler:
                 names.append("gpu")
         except Exception:
             pass
+        if self._cpu_temp() is not None:
+            names.append("cpu_temp")
         return names
+
+    def _cpu_temp(self):
+        """The CPU's temperature in degrees Celsius from psutil's sensors,
+        None where there are none (Windows) or no CPU chip answers."""
+        ps = self._psutil or _psutil()
+        if ps is None or not hasattr(ps, "sensors_temperatures"):
+            return None
+        from core.dashboard import sensors      # here: it imports this module
+        try:
+            return sensors.pick(ps.sensors_temperatures(), sensors.CPU_SENSORS, sensors.CPU_LABELS)
+        except Exception:
+            return None
 
     def sample(self, names=NAMES):
         ps = self._psutil or _psutil()
@@ -257,6 +271,8 @@ class SystemSampler:
                     out[name] = self._net.read(ps) if ps else None
                 elif name == "gpu":
                     out[name] = self._gpu.read()
+                elif name == "cpu_temp":
+                    out[name] = self._cpu_temp()
                 else:
                     out[name] = None
             except Exception:

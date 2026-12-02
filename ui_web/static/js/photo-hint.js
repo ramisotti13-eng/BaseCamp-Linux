@@ -11,7 +11,7 @@ import { h, icon } from "./ui.js";
 export function photoHint(id, kind) {
   if (devices.hasPhoto(id, kind) || devices.isPhotoHintHidden()) return null;
   return h("div", { class: "photohint" },
-    h("button", { type: "button", class: "photohint-go", title: t("photo_hint_title"),
+    h("button", { type: "button", class: "photohint-go", title: t("photo_hint_title"), "aria-label": t("photo_hint_btn"),
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); shell.set({ focus: "settings-photos" }); } },
       icon("photo"), h("span", null, t("photo_hint_btn"))),
     h("button", { type: "button", class: "photohint-x", title: t("photo_hint_hide"), "aria-label": t("photo_hint_hide"),

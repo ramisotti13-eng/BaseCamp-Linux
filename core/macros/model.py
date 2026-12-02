@@ -15,7 +15,7 @@ ACTION_TYPES = [
     "key_down", "key_up", "key_tap", "delay", "text",
     "mouse_click", "mouse_move", "mouse_path", "mouse_scroll",
     "shell", "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene",
-    "audio_output",
+    "audio_output", "window", "sound", "sound_stop",
 ]
 
 #: The step types that talk to the network. Their value is the JSON of a
@@ -44,6 +44,9 @@ ACTION_LABELS = {
     "openrgb":       "OpenRGB",
     "scene":         "Scene",
     "audio_output":  "Sound output",
+    "window":        "Window",
+    "sound":         "Sound",
+    "sound_stop":    "Stop sounds",
 }
 
 REPEAT_MODES = ["once", "repeat", "toggle"]

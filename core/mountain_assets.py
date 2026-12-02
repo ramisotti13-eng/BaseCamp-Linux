@@ -644,7 +644,7 @@ def _pack_identity(z, zip_path, pack):
 
 
 def install_icon_pack(zip_path, lib_dir, pack=None, source=None, progress=None,
-                      cancel=None):
+                      cancel=None, identity=None, extra=None):
     """Put the pictures of an icon pack zip, as they are, into a subfolder of
     the DisplayPad library. Replaces an earlier install of the same pack.
 
@@ -652,6 +652,10 @@ def install_icon_pack(zip_path, lib_dir, pack=None, source=None, progress=None,
     pack is recognised by its Mountain-Icon-Pack/ folder; any other is
     named after its folder or file). `progress(pct)`. Returns the pack's
     status entry. Raises AssetError.
+
+    `identity` = (id, folder name) overrides what _pack_identity tells; `extra`
+    (a dict) is merged into the manifest (the downloads add "version" and
+    "download"). Nothing else changes.
     """
     if not zipfile.is_zipfile(zip_path):
         raise AssetError("bad_package", "%s is not a zip" % os.path.basename(zip_path))
@@ -665,7 +669,7 @@ def install_icon_pack(zip_path, lib_dir, pack=None, source=None, progress=None,
                 raise AssetError("too_large", "the zip holds %d pictures" % len(pics))
             if sum(i.file_size for i, _n in pics) > MAX_PACK_TOTAL:
                 raise AssetError("too_large", "the pictures are too big")
-            pid, folder_name = _pack_identity(z, zip_path, pack)
+            pid, folder_name = identity or _pack_identity(z, zip_path, pack)
             os.makedirs(lib_dir, exist_ok=True)
             need_space(lib_dir, sum(i.file_size for i, _n in pics))
             staging = tempfile.mkdtemp(prefix=".installing-", dir=lib_dir)
@@ -689,11 +693,15 @@ def install_icon_pack(zip_path, lib_dir, pack=None, source=None, progress=None,
             manifest = {"id": pid, "name": folder_name, "count": len(names),
                         "source": source or os.path.abspath(zip_path),
                         "installed_at": int(time.time()), "files": sorted(names)}
+            if extra:
+                manifest.update(extra)
             with open(os.path.join(staging, dplib.PACK_MANIFEST), "w", encoding="utf-8") as f:
                 json.dump(manifest, f, indent=1)
         dest = os.path.join(lib_dir, folder_name)
         old = None
         if os.path.exists(dest):
+            if identity and (dplib.read_manifest(dest) or {}).get("id") != pid:
+                raise AssetError("failed", "a folder named %s is there and is not this pack's" % folder_name)
             old = tempfile.mkdtemp(prefix=".removing-", dir=lib_dir)
             os.rmdir(old)
             os.replace(dest, old)

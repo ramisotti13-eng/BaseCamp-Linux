@@ -158,3 +158,28 @@ def scan_installed():
     if IS_WINDOWS:
         return scan_dirs(font_dirs())
     return _scan_fc_list()
+
+
+def emoji_candidates():
+    """Font files that claim U+1F600 (a colour emoji font among them, perhaps),
+    the likely ones first. Windows: Segoe UI Emoji; elsewhere what fc-list says."""
+    if IS_WINDOWS:
+        return [p for p in (os.path.join(d, "seguiemj.ttf") for d in font_dirs()) if os.path.isfile(p)]
+    import subprocess
+    from core.platform.launcher import clean_child_env
+    try:
+        env = clean_child_env()
+        env["LC_ALL"] = "C"
+        out = subprocess.run(["fc-list", ":charset=1f600", "file"], capture_output=True,
+                             text=True, timeout=8, env=env).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    found = []
+    for line in out.splitlines():
+        p = line.strip()
+        if p.endswith(":"):
+            p = p[:-1].strip()
+        if p.lower().endswith((".ttf", ".otf", ".ttc")) and p not in found:
+            found.append(p)
+    found.sort(key=lambda p: 0 if "emoji" in os.path.basename(p).lower() else 1)
+    return found[:12]

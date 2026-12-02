@@ -13,7 +13,8 @@
 import bc from "../bridge.js";
 import { t, useBundled } from "../i18n.js";
 import { h, clear, icon, toast } from "../ui.js";
-import { padGrid, GRID_COLS } from "../pad-grid.js";
+import { padGrid, GRID_COLS, menuKeys, gridIndices } from "../pad-grid.js";
+import { pinCards } from "../pin-cards.js";
 import { EDIT_KEY, editRequest } from "../hold.js";
 import { mountPair } from "./pair.js";
 
@@ -77,6 +78,7 @@ async function route() {
   const r = parseRoute();
   const prev = S.route;
   S.route = r;
+  if (menuPins && r.kind !== "menu") { menuPins.dispose(); menuPins = null; }
   S.token++;
   S.cameFromMenu = prev && prev.kind === "menu" && r.kind !== "menu";
   if (r.kind === "menu") { S.view = null; S.grid = null; S.shape = ""; await showMenu(); }
@@ -105,6 +107,7 @@ function menuItem({ name, sub, rows, cols, hash }) {
     icon("next")));
 }
 
+let menuPins = null;
 async function showMenu() {
   const token = S.token;
   if (!app.querySelector(".menu")) renderLoading();
@@ -120,6 +123,8 @@ async function showMenu() {
       rows: p.rows, cols: p.cols, hash: "pad/" + p.id }));
   }
   clear(app);
+  if (menuPins) menuPins.dispose();
+  menuPins = pinCards({ compact: true, onOpen: (p) => go(p.kind === "dp" ? "dp" : "pad/" + p.pad) });
   app.append(h("div", { class: "screen menu" },
     h("header", { class: "bar" },
       h("img", { class: "logo", src: "img/logo_mark.png", alt: "" }),
@@ -128,6 +133,7 @@ async function showMenu() {
       h("a", { class: "btn menulink", href: "/dashboard" }, t("dash_title")),
       h("a", { class: "btn menulink next", href: "/app" }, t("remote_open_menu"))),
     h("main", { class: "menulist" },
+      menuPins.el,
       items.length ? h("ul", { class: "pads" }, items) : h("p", { class: "empty dim" }, t("remote_no_pads")),
       h("p", { class: "hint dim" }, t("remote_home_hint")))));
 }
@@ -163,12 +169,15 @@ async function loadPad(keysOnly) {
       keys[dpIdx(k.idx)] = { image: k.shown || k.image || "", text: k.text || null, rev: S.frames[k.idx] || 0 };
     }
     const pages = old ? old.pages : lp && lp.ok && Array.isArray(lp.pages) ? lp.pages : [];
-    return { name: t("remote_displaypad"), rows: DP_ROWS, cols: DP_COLS, pages, page: kr.page, keys };
+    // An open pop-up menu: the pad shows only its tiles, and so does this view (a press goes to the menu, not the page key).
+    const shown = kr.menu ? menuKeys(keys, kr.menu, dpIdx, gridIndices(DP_ROWS, DP_COLS).filter((g) => g % GRID_COLS < DP_COLS), (k) => S.frames[k] || 0) : keys;
+    return { name: t("remote_displaypad"), rows: DP_ROWS, cols: DP_COLS, pages, page: kr.page, keys: shown };
   }
   const kr = await bc.call("vpads.keys", { pad: r.id });
   if (!kr.ok) return { error: kr.error, offline: offline(kr), gone: /no such pad/i.test(String(kr.error || "")) };
+  const vkeys = kr.menu ? menuKeys(kr.keys || {}, kr.menu, (i) => i, gridIndices(kr.rows, kr.cols)) : kr.keys || {};
   return { name: kr.name, rows: kr.rows, cols: kr.cols, pages: Array.isArray(kr.pages) ? kr.pages : [],
-    page: kr.current_page, keys: kr.keys || {} };
+    page: kr.current_page, keys: vkeys };
 }
 
 async function openPad(fresh, keysOnly) {
@@ -327,7 +336,23 @@ bc.on("vpads.changed", (_t, p) => {
 });
 bc.on("vpads.page", (_t, p) => { if (p && onPad(p.pad)) soon("reload", () => openPad(false), 30); });
 bc.on("vpads.pressed", (_t, p) => { if (p && onPad(p.pad) && S.grid) S.grid.pressed(p.key); });
+bc.on("vpads.key_progress", (_t, p) => { if (p && onPad(p.pad) && S.grid) S.grid.progress(p.key, p.fraction, p.active); });
 bc.on("vpads.key_live", (_t, p) => { if (p && onPad(p.pad) && S.grid) S.grid.live(p.key, p.text, p.state, p); });
+// A key with states changed its state (its picture follows).
+bc.on("vpads.key_state", (_t, p) => { if (p && onPad(p.pad)) soon("reload", () => openPad(false), 30); });
+// A pop-up menu opened or closed: read the keys at once (a press may come in the next moment, and it goes to the menu).
+bc.on("vpads.menu", (_t, p) => { if (p && onPad(p.pad)) soon("reload", () => openPad(false), 0); });
+bc.on("displaypad.menu", () => { if (onDp()) soon("reload", () => openPad(false), 0); });
+// The ring of a running step list or a playing sound is one ring (core/key_ring.py): {idx, page, fraction, active}.
+bc.on("displaypad.key_progress", (_t, p) => {
+  if (onDp() && p && S.grid && p.idx >= 0 && p.idx < DP_KEYS && p.page === (S.view && S.view.page)) S.grid.progress(dpIdx(p.idx), p.fraction, p.active);
+});
+// A notification rule's flash (core/notify_keys.py): {pad, key, color | image, ms} / {page, idx, color | image, ms}.
+bc.on("vpads.key_flash", (_t, p) => { if (p && onPad(p.pad) && S.grid) S.grid.flash(p.key, p); });
+bc.on("displaypad.key_flash", (_t, p) => {
+  if (onDp() && p && S.grid && p.idx >= 0 && p.idx < DP_KEYS && p.page === (S.view && S.view.page)) S.grid.flash(dpIdx(p.idx), p);
+});
+bc.on("displaypad.key_state", () => { if (onDp()) soon("reload", () => openPad(false)); });
 
 bc.on("displaypad.key_frame", (_t, p) => {
   if (!onDp() || !p || !(p.idx >= 0 && p.idx < DP_KEYS)) return;

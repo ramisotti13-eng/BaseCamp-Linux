@@ -28,7 +28,8 @@ Commands (all take ``device``):
 
     profiles.list                -> {"device", "profiles": [{"id", "name",
                                      "picture_url" (absolute path) | None,
-                                     "program" | None, "game_mode": {...}}],
+                                     "program" | None, "program_mode": "run" |
+                                     "focus", "game_mode": {...}}],
                                      "active", "limit"}
     profiles.activate  id | name -> {"id", "name"}
     profiles.create    [name]    -> {"id"}          (becomes active)
@@ -36,7 +37,7 @@ Commands (all take ``device``):
     profiles.rename    id, name
     profiles.delete    id
     profiles.reset     id
-    profiles.set_program id, path | None
+    profiles.set_program id, path | None [, mode "run" | "focus"]
     profiles.set_game_mode id, options  (game mode extras, core/game_mode.py:
                                     {lock_super, dnd, scene}; all off removes them)
     profiles.set_picture id, path | None
@@ -70,6 +71,7 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as _FutureTimeout
 
 from core.commands import CommandError
+from core import steam
 from core.game_mode import any_option, normalize_options
 from core.service import Service
 
@@ -77,12 +79,26 @@ log = logging.getLogger("basecamp.core.profiles")
 
 DEVICES = ("everest_max", "makalu", "displaypad")
 LIMITS = {"everest_max": 5, "makalu": 5, "displaypad": None}
+#: What a profile's program rule waits for: the program to run (the first kind of rule) or
+#: its window to have the focus (#130). Only "focus" is stored; no field means "run".
+PROGRAM_RUN, PROGRAM_FOCUS = "run", "focus"
+PROGRAM_MODES = (PROGRAM_RUN, PROGRAM_FOCUS)
+#: A focus change is applied once it has held this long (seconds): Alt+Tab through
+#: windows does not flicker the pad.
+FOCUS_HYSTERESIS_S = 0.4
 
 ROOT_NAME = "device_profiles"
 INDEX_FILE = "index.json"
 PICTURE_FILE = "picture.png"
 PICTURE_MAX = 256
-STANDARD_NAME = "Standard Profil"
+#: What a profile is called when nobody named it. German here, as 3.x wrote it
+#: and as the tests expect it; ProfileService.use_language() puts the interface
+#: language's words in (#124: an English user got "Standard Profil").
+LEGACY_STANDARD_NAME = "Standard Profil"
+STANDARD_NAME = LEGACY_STANDARD_NAME
+#: The German default name since 4.2 ("Standardprofil"). A profile that is
+#: already called LEGACY_STANDARD_NAME stays so: only new ones get this name.
+GERMAN_STANDARD_NAME = "Standardprofil"
 NEW_NAME = "Profil %d"
 COPY_SUFFIX = " Kopie"
 MAX_NAME = 64
@@ -330,6 +346,10 @@ class ProfileStore:
                 entry["picture"] = None
             if not isinstance(entry.get("program"), str) or not entry.get("program"):
                 entry["program"] = None
+            # "run" (while the program runs) is the default and is not stored; "focus" (while
+            # its window has the focus, #130) is, and only on a profile that has a program.
+            if entry.get("program_mode") != PROGRAM_FOCUS or not entry["program"]:
+                entry.pop("program_mode", None)
             if "game_mode" in entry:
                 opts = normalize_options(entry["game_mode"])
                 if any_option(opts):
@@ -741,10 +761,16 @@ def desktop_exec(path):
     return None
 
 
+#: A program rule that stands for a Steam game: "steam:<appid>" (core/steam.py).
+STEAM_PREFIX = "steam:"
+
+
 def program_target(program):
     """The resolved executable a profile's program setting stands for."""
     if not isinstance(program, str) or not program:
         return None
+    if program.startswith(STEAM_PREFIX):
+        return program if steam.valid_appid(program[len(STEAM_PREFIX):]) else None
     if program.endswith(".desktop"):
         return desktop_exec(program)
     path = os.path.expanduser(program)
@@ -775,33 +801,72 @@ def _linux_processes(root="/proc"):
     except OSError:
         return out
     for d in names:
-        if not d.isdigit():
-            continue
-        base = root.rstrip("/") + "/" + d + "/"
-        try:
-            with open(base + "stat", "rb") as f:
-                st = f.read()
-            start = int(st[st.rfind(b")") + 2:].split()[19])
-        except (OSError, ValueError, IndexError):
-            continue
-        try:
-            exe = os.readlink(base + "exe")
-        except OSError:
-            exe = None
-        try:
-            with open(base + "cmdline", "rb") as f:
-                cmd = [c.decode("utf-8", "replace") for c in f.read().split(b"\0") if c]
-        except OSError:
-            cmd = []
-        flatpak = None
-        try:
-            with open(base + "cgroup", "rb") as f:
-                m = _FLATPAK_CGROUP.search(f.read().decode("utf-8", "replace"))
-            flatpak = m.group(1) if m else None
-        except OSError:
-            pass
-        out.append({"pid": int(d), "exe": exe, "cmdline": cmd, "create_time": start,
-                    "flatpak": flatpak})
+        proc = _read_process(root, d)
+        if proc is not None:
+            out.append(proc)
+    return out
+
+
+def _read_process(root, d):
+    """One process of the /proc folder `root` (its name `d` is the pid), or None."""
+    if not d.isdigit():
+        return None
+    base = root.rstrip("/") + "/" + d + "/"
+    try:
+        with open(base + "stat", "rb") as f:
+            st = f.read()
+        start = int(st[st.rfind(b")") + 2:].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+    try:
+        exe = os.readlink(base + "exe")
+    except OSError:
+        exe = None
+    try:
+        with open(base + "cmdline", "rb") as f:
+            cmd = [c.decode("utf-8", "replace") for c in f.read().split(b"\0") if c]
+    except OSError:
+        cmd = []
+    flatpak = None
+    try:
+        with open(base + "cgroup", "rb") as f:
+            m = _FLATPAK_CGROUP.search(f.read().decode("utf-8", "replace"))
+        flatpak = m.group(1) if m else None
+    except OSError:
+        pass
+    return {"pid": int(d), "exe": exe, "cmdline": cmd, "create_time": start, "flatpak": flatpak}
+
+
+def _default_process_reader(pid):
+    """The process `pid` as the lister gives it, or None (it ended, or cannot be read)."""
+    if _LINUX and os.path.isdir("/proc/self"):
+        return _read_process("/proc", str(pid))
+    try:
+        import psutil
+        info = psutil.Process(pid).as_dict(["pid", "exe", "cmdline", "create_time"])
+        return info if isinstance(info, dict) else None
+    except Exception:
+        return None
+
+
+def focus_tokens(program, target):
+    """The names a program rule is also known by to the window system (WM_CLASS,
+    resourceClass: a Flatpak or Electron window says its app id or its own name,
+    not the path): the program file's name, a .desktop file's, a Flatpak app id."""
+    out = set()
+    if isinstance(program, str) and program.endswith(".desktop"):
+        out.add(os.path.basename(program)[:-len(".desktop")].lower())
+    if isinstance(target, str) and target:
+        if target.startswith("flatpak:"):
+            out.add(target[len("flatpak:"):].lower())
+        elif target.startswith("winexe:"):
+            out.add(target[len("winexe:"):].lower())
+        elif target.startswith("named:"):
+            out.add(target[len("named:"):].split("=", 1)[0].lower())
+        else:
+            out.add(_win_basename(target) if "\\" in target else os.path.basename(target).lower())
+    out |= {t[:-4] for t in out if t.endswith(".exe")}
+    out.discard("")
     return out
 
 
@@ -821,6 +886,10 @@ def _psutil_processes():
         info = getattr(p, "info", None)
         if isinstance(info, dict):
             out.append(info)
+    # Windows has no reaper: Steam's registry value says which game runs
+    app = steam.running()
+    if app:
+        out.append({"pid": 0, "exe": None, "cmdline": [], "create_time": None, "steam": app})
     return out
 
 
@@ -843,6 +912,9 @@ def _process_paths(proc):
         except (OSError, ValueError):
             pass
     cmd = proc.get("cmdline") or []
+    app = proc.get("steam") or steam.appid_of_cmdline([c for c in cmd if isinstance(c, str)])
+    if app and steam.valid_appid(str(app)):
+        paths.append(STEAM_PREFIX + str(app))
     if cmd and _LINUX and isinstance(cmd[0], str) and cmd[0].lower().endswith(".exe"):
         paths.append("winexe:" + _win_basename(cmd[0]))
     if cmd:
@@ -873,11 +945,30 @@ class ProgramWatcher:
     one started wins. `lister()` returns dicts with "exe", "cmdline",
     "create_time" (psutil's names) and on Linux "flatpak" (the app id or
     None); tests pass their own.
+
+    A rule can also be "while its window has the focus" (program_mode
+    "focus", #130). The focus source (core/platform/focus_watch.py) calls
+    focus_changed(info); a change is applied once it has held
+    FOCUS_HYSTERESIS_S (the next tick after that), so a quick Alt+Tab through
+    windows changes nothing. Per device the order is: a focus rule that
+    matches the focused window, else the running program (as above), else
+    the profile from before (the one the first match left). If several focus
+    rules match the same window, the active profile stays when it is one of
+    them, else the last of them in the list wins. A rule is matched by the
+    window's process (the same program identity as a running-program rule)
+    and by its class name (WM_CLASS, resourceClass), so Flatpak and Electron
+    windows match too.
     """
 
-    def __init__(self, service, lister=None, poll_s=2.0):
+    def __init__(self, service, lister=None, poll_s=2.0, clock=None, proc_reader=None):
         self._svc = service
         self._lister = lister or _default_processes
+        self._clock = clock or time.monotonic
+        self._proc_reader = proc_reader or _default_process_reader
+        self._focus = None          # the applied focus: {"tokens": set, "paths": [...]} or None
+        self._focus_pending = None  # (info or None, time of the change), waiting to be stable
+        self._focus_known = False   # an info (even "no window") came since the focus was last reset
+        self.retry = False          # the last tick had a switch that failed
         self.poll_s = poll_s
         self._lock = threading.Lock()
         self._return_to = {}        # device -> profile id to go back to
@@ -917,7 +1008,11 @@ class ProgramWatcher:
                 log.exception("program watcher failed")
             if self._stopping:
                 break
-            self._wake.wait(self.poll_s if active else None)
+            wait = self.poll_s if active or self.retry else None
+            left = self.focus_wait()
+            if left is not None:
+                wait = left if wait is None else min(wait, left)
+            self._wake.wait(wait)
             self._wake.clear()
 
     # ── Rules ────────────────────────────────────────────────────────────────
@@ -977,11 +1072,129 @@ class ProgramWatcher:
         if had:
             self._save_return()
 
+    # ── The focused window (#130) ────────────────────────────────────────────
+    def focus_changed(self, info):
+        """The focus moved (called from the focus source's thread): `info` is
+        what core/platform/focus_watch.py gives, None for no window. Applied
+        by the first tick after it held FOCUS_HYSTERESIS_S."""
+        if self._is_ours(info):
+            return              # BaseCamp's own windows (the main window, pad windows) are not a match
+        now = self._clock()
+        with self._lock:
+            self._focus_known = True
+            self._focus_pending = (info, now)
+        self._wake.set()
+
+    def _is_ours(self, info):
+        """Is the window of this process, or of a child of it (the web view's helpers)?"""
+        pid = info.get("pid") if isinstance(info, dict) else None
+        if not isinstance(pid, int) or pid <= 0:
+            return False
+        me = os.getpid()
+        if pid == me:
+            return True
+        try:
+            return self._parent_of(pid) == me
+        except Exception:
+            return False
+
+    @staticmethod
+    def _parent_of(pid):
+        """The parent's pid of `pid` (Linux /proc, else psutil), or None."""
+        if _LINUX and os.path.isdir("/proc/self"):
+            with open("/proc/%d/stat" % pid, "rb") as f:
+                st = f.read()
+            return int(st[st.rfind(b")") + 2:].split()[1])
+        import psutil
+        return psutil.Process(pid).ppid()
+
+    def focus_reset(self):
+        """The focus is no longer watched: no window is known, nothing matches."""
+        with self._lock:
+            self._focus = None
+            self._focus_pending = None
+            self._focus_known = False
+        self._wake.set()
+
+    def focus_wait(self):
+        """Seconds until a waiting focus change is stable (at least a little), or None."""
+        with self._lock:
+            pending = self._focus_pending
+        if pending is None:
+            return None
+        return max(0.02, FOCUS_HYSTERESIS_S - (self._clock() - pending[1]))
+
+    def _apply_pending(self):
+        with self._lock:
+            pending = self._focus_pending
+            if pending is None or self._clock() - pending[1] < FOCUS_HYSTERESIS_S:
+                return
+            self._focus_pending = None
+        info = pending[0]
+        applied = self._describe_focus(info)
+        with self._lock:
+            self._focus = applied
+
+    def _describe_focus(self, info):
+        """What a focus rule is matched against: the window's class names and
+        the program identities of its process; None for no window."""
+        if not isinstance(info, dict):
+            return None
+        tokens = {str(info.get(k) or "").lower() for k in ("cls", "name")}
+        tokens |= {t[:-4] for t in tokens if t.endswith(".exe")}
+        tokens.discard("")
+        proc = None
+        exe = info.get("exe")
+        pid = info.get("pid")
+        if isinstance(exe, str) and exe:
+            proc = {"pid": pid, "exe": exe, "cmdline": [exe], "flatpak": None}
+        elif isinstance(pid, int) and pid > 0:
+            try:
+                proc = self._proc_reader(pid)
+            except Exception:
+                proc = None
+        paths = []
+        if proc:
+            try:
+                paths = _process_paths(proc)
+            except Exception:
+                log.exception("the program of the focused window could not be read")
+        return {"tokens": tokens, "paths": paths}
+
+    def _focus_want(self, rules):
+        """{device: profile id} of the focus rules that match the focused window."""
+        with self._lock:
+            focus = self._focus
+        out = {}
+        if focus is None:
+            return out
+        for device, by_pid in rules.items():
+            hits = []
+            for pid, program in by_pid.items():
+                target = program_target(program)
+                if not target:
+                    continue
+                if target in focus["paths"] or (focus_tokens(program, target) & focus["tokens"]):
+                    hits.append(pid)
+            if not hits:
+                continue
+            active = self._svc.active_id(device)
+            out[device] = active if active in hits else hits[-1]
+        return out
+
     def tick(self):
-        """One poll. Returns True if some profile has a program."""
+        """One poll. Returns True if some profile has a running-program rule
+        (the watcher polls the process list while that is so; the focus rules
+        are driven by focus_changed)."""
+        self.retry = False
         self._load_return()
         programs = self._svc.programs()     # {device: {pid: program}}
-        if not any(programs.values()):
+        raw_rules = self._svc.focus_rules(raw=True)     # the same, for the focused window's rules
+        focus_rules = raw_rules if self._svc.focus_on() else {}      # none while the switch is off
+        self._svc.focus_sync(any(focus_rules.values()))
+        self._apply_pending()
+        have_programs = any(programs.values())
+        if not have_programs and not any(raw_rules.values()):
             with self._lock:
                 self._last.clear()
                 had = bool(self._return_to)
@@ -997,7 +1210,7 @@ class ProgramWatcher:
                 if t:
                     targets.setdefault(device, []).append((t, pid))
         self._tick_no += 1
-        procs = list(self._lister() or [])
+        procs = list(self._lister() or []) if targets else []
         seen_keys = set()
         best = {}                           # device -> (start, pid)
         running = {}                        # device -> {pid of every profile whose program runs}
@@ -1019,17 +1232,21 @@ class ProgramWatcher:
         for key in list(self._first_seen):
             if key not in seen_keys:
                 del self._first_seen[key]
-        for device in set(programs) | set(self._last):
-            want = best[device][1] if device in best else None
+        focus_want = self._focus_want(focus_rules)
+        for device in set(programs) | set(raw_rules) | set(self._last):
+            want = focus_want.get(device)
+            if want is None:
+                want = best[device][1] if device in best else None
             with self._lock:
                 if self._last.get(device) == want:
                     continue
                 self._last[device] = want
             if self._act(device, want) is False:
-                with self._lock:            # tried again on the next poll
+                self.retry = True           # tried again after poll_s, also when only focus rules exist
+                with self._lock:
                     self._last.pop(device, None)
         self._games(running)
-        return True
+        return have_programs
 
     def switched(self, device):
         """True while the watcher's own switch is in effect on `device`."""
@@ -1126,7 +1343,7 @@ class ProfileService(Service):
 
     def __init__(self, app, config=None, config_dir=None, version="",
                  process_lister=None, poll_s=2.0, watch=True, call_timeout=120.0,
-                 migrate=True):
+                 migrate=True, focus_watch=None, proc_reader=None, focus_cleanup=None):
         super().__init__(app)
         self._config = config
         self._config_dir = config_dir
@@ -1137,7 +1354,13 @@ class ProfileService(Service):
         self._call_timeout = call_timeout
         self._watch = watch
         self._migrate = migrate
-        self.watcher = ProgramWatcher(self, lister=process_lister, poll_s=poll_s)
+        self.watcher = ProgramWatcher(self, lister=process_lister, poll_s=poll_s,
+                                     proc_reader=proc_reader)
+        self._focus_watch = focus_watch     # core/platform/focus_watch.FocusWatch, made when first needed
+        self._focus_running = False
+        self._focus_retry_at = 0.0
+        self._focus_cleanup = focus_cleanup
+        self._focus_unsub = None
         self._started = False
         #: Set once the start-up job (Standard profiles, migration) ran.
         self.ready = threading.Event()
@@ -1170,6 +1393,44 @@ class ProfileService(Service):
             except OSError:
                 pass
         return own
+
+    def use_language(self):
+        """Name new profiles in the interface's language (the strings
+        profile_default_name, profile_new_name, profile_copy_suffix), and take
+        the German default name of an index written before that over into it.
+        Without an i18n service the names stay as they are."""
+        global STANDARD_NAME, NEW_NAME, COPY_SUFFIX
+        i18n = self.app.service("i18n") if self.app is not None else None
+        if i18n is None:
+            return
+        try:
+            std = i18n.T("profile_default_name")
+            new = i18n.T("profile_new_name", n="%d")
+            copy = i18n.T("profile_copy_suffix")
+        except Exception:
+            return
+        if std == "profile_default_name" or "%d" not in new or copy == "profile_copy_suffix":
+            return          # the strings are not there
+        STANDARD_NAME, NEW_NAME, COPY_SUFFIX = std[:MAX_NAME], new, copy
+
+    def _take_over_default_names(self):
+        """The default profile an earlier version named in German is named in
+        the interface's language now, once (a name already taken is left)."""
+        if STANDARD_NAME in (LEGACY_STANDARD_NAME, GERMAN_STANDARD_NAME):
+            return          # German: existing profiles keep the name they have
+        for device in self.adapters():
+            try:
+                idx = self.store.index(device)
+                names = {p["name"] for p in idx["profiles"]}
+                if STANDARD_NAME in names:
+                    continue
+                for p in idx["profiles"]:
+                    if p["name"] in (LEGACY_STANDARD_NAME, GERMAN_STANDARD_NAME):
+                        p["name"] = STANDARD_NAME
+                        self.store.save_index(device, idx)
+                        break
+            except Exception:
+                log.exception("renaming the default profile of %s failed", device)
 
     def adapter(self, device):
         """The device service if it implements the adapter, else None."""
@@ -1216,22 +1477,42 @@ class ProfileService(Service):
         self.ready.clear()
         fresh = []
         with self._lock:
+            self.use_language()
             for device, adapter in self.adapters().items():
                 try:
                     if ensure_index(self.store, device, adapter, capture=False):
                         fresh.append(device)
                 except Exception:
                     log.exception("could not create the profile index of %s", device)
+            self._take_over_default_names()
         self._worker.start()
         self._worker.post(self._locked, self._startup, fresh)
         if self._watch:
             self.watcher.start()
+            threading.Thread(target=self._clean_stale_focus, name="profiles-focus-clean", daemon=True).start()
+            # The switch "Profiles follow the focused window" moved: the watcher looks again.
+            self._focus_unsub = self.bus.subscribe("features.changed", lambda _t, _p: self.watcher.wake())
+
+    def _clean_stale_focus(self):
+        """A KWin script of ours that an earlier crash left loaded is unloaded once."""
+        try:
+            fn = self._focus_cleanup
+            if fn is None:
+                from core.platform import focus_watch
+                fn = focus_watch.cleanup_stale
+            fn()
+        except Exception:
+            log.exception("cleaning up a stale focus script failed")
 
     def stop(self):
         if not self._started:
             return
         self._started = False
+        if self._focus_unsub is not None:
+            self._focus_unsub()
+            self._focus_unsub = None
         self.watcher.stop()
+        self._focus_stop()
         if self._worker.running:
             self._worker.post(self._locked, self._final_snapshot)
             if not self._worker.stop(5.0):
@@ -1322,15 +1603,87 @@ class ProfileService(Service):
     def has_profile(self, device, pid):
         return self._entry(self.store.index(device), pid) is not None
 
-    def programs(self):
-        """{device: {id: program}} of every profile that has a program."""
+    def _rules(self, mode):
         out = {}
         for device in self.adapters():
             progs = {p["id"]: p["program"] for p in self.store.index(device)["profiles"]
-                     if p.get("program")}
+                     if p.get("program") and (p.get("program_mode") or PROGRAM_RUN) == mode}
             if progs:
                 out[device] = progs
         return out
+
+    def programs(self):
+        """{device: {id: program}} of every profile that switches while its program runs."""
+        return self._rules(PROGRAM_RUN)
+
+    def focus_on(self):
+        """The switch "Profiles follow the focused window" (core/features.py)."""
+        from core import features
+        return features.is_on("profile_focus", self.app)
+
+    def focus_rules(self, raw=False):
+        """{device: {id: program}} of every profile that switches while its
+        program's window has the focus; none while the switch is off (`raw`:
+        the rules there are, whatever the switch says)."""
+        return self._rules(PROGRAM_FOCUS) if raw or self.focus_on() else {}
+
+    def _focus_stop(self):
+        w = self._focus_watch
+        if self._focus_running and w is not None:
+            self._focus_running = False
+            try:
+                w.stop()
+            except Exception:
+                log.exception("stopping the focus watch failed")
+            self.watcher.focus_reset()
+
+    def focus_sync(self, wanted):
+        """Watch the focused window exactly while `wanted` (a focus rule exists
+        and the switch is on); nothing watches it otherwise."""
+        from core.platform import focus_watch
+        if not wanted:
+            self._focus_stop()
+            focus_watch.last_failure = ""
+            self._focus_retry_at = 0.0
+            return
+        if self._focus_running:
+            err = getattr(self._focus_watch, "error", "")
+            if not err:
+                return
+            self._focus_failed(err)             # the source ended (a "lost:" error): stop, try again later
+            return
+        if time.monotonic() < self._focus_retry_at:
+            self.watcher.retry = True
+            return
+        if self._focus_watch is None:
+            self._focus_watch = focus_watch.FocusWatch()
+        try:
+            self._focus_watch.start(self.watcher.focus_changed)
+        except focus_watch.FocusUnavailable as e:
+            log.info("profiles follow the focused window: not available here (%s)", e.reason)
+            return
+        except Exception:
+            log.exception("the focus watch could not start")
+            self._focus_failed("exception")
+            return
+        self._focus_running = True
+        err = getattr(self._focus_watch, "error", "")
+        if err:
+            self._focus_failed(err)
+        else:
+            focus_watch.last_failure = ""
+
+    FOCUS_RETRY_S = 30.0
+
+    def _focus_failed(self, err):
+        """The focus source did not start or ended: stop it, say so in the Features row, try again later."""
+        from core.platform import focus_watch
+        log.warning("profiles follow the focused window: the focus source failed (%s), trying again in %d s",
+                    err, int(self.FOCUS_RETRY_S))
+        self._focus_stop()
+        focus_watch.last_failure = "failed"
+        self._focus_retry_at = time.monotonic() + self.FOCUS_RETRY_S
+        self.watcher.retry = True
 
     def game_mode_tick(self, running):
         """The watcher's poll result for game mode: {device: {profile ids whose
@@ -1365,6 +1718,7 @@ class ProfileService(Service):
                 pic = path if os.path.isfile(path) else None
             rows.append({"id": p["id"], "name": p["name"], "picture_url": pic,
                          "program": p.get("program"),
+                         "program_mode": p.get("program_mode") or PROGRAM_RUN,
                          "game_mode": p.get("game_mode") or normalize_options(None)})
         return {"device": device, "profiles": rows, "active": idx.get("active"),
                 "limit": LIMITS[device]}
@@ -1472,6 +1826,7 @@ class ProfileService(Service):
         return "%s %d" % (base, n)
 
     def _create(self, device, name=None):
+        self.use_language()
         adapter = self._need(device)
         idx = self.store.index(device)
         self._check_limit(device, idx)
@@ -1516,6 +1871,7 @@ class ProfileService(Service):
             self.store.write_state(device, old, state)
 
     def _duplicate(self, device, pid):
+        self.use_language()
         adapter = self._need(device)
         idx = self.store.index(device)
         src = self._need_entry(device, idx, pid)
@@ -1740,23 +2096,36 @@ class ProfileService(Service):
         return self._run(self._reset, device, id)
 
     # ── Program, picture ─────────────────────────────────────────────────────
-    def _set_program(self, device, pid, path):
+    def _set_program(self, device, pid, path, mode=None):
         self._need(device)
         idx = self.store.index(device)
         entry = self._need_entry(device, idx, pid)
+        if mode is not None and mode not in PROGRAM_MODES:
+            raise _err("bad_mode", "mode is \"run\" or \"focus\"")
         if path in (None, ""):
             entry["program"] = None
+        elif isinstance(path, str) and path.startswith(STEAM_PREFIX):
+            if not steam.valid_appid(path[len(STEAM_PREFIX):]):
+                raise _err("bad_file", "not a Steam game")
+            entry["program"] = path
         elif isinstance(path, str) and len(path) <= 4096 and "\x00" not in path:
             entry["program"] = path.strip() or None
         else:
             raise _err("bad_file", "not a program path")
+        if not entry["program"]:
+            entry.pop("program_mode", None)
+        elif mode == PROGRAM_FOCUS:
+            entry["program_mode"] = PROGRAM_FOCUS
+        elif mode == PROGRAM_RUN:
+            entry.pop("program_mode", None)
         self.store.save_index(device, idx)
         self.publish("changed", device=device)
         self.watcher.wake()
-        return {"id": pid, "program": entry["program"]}
+        return {"id": pid, "program": entry["program"],
+                "program_mode": entry.get("program_mode") or PROGRAM_RUN}
 
-    def set_program(self, device, id, path=None):
-        return self._run(self._set_program, device, id, path)
+    def set_program(self, device, id, path=None, mode=None):
+        return self._run(self._set_program, device, id, path, mode)
 
     def _set_game_mode(self, device, pid, options):
         self._need(device)
@@ -1817,7 +2186,8 @@ class ProfileService(Service):
             self._refresh_active(device, adapter, idx)
         folder = self.store.folder(device, pid)
         meta = {"format": EXPORT_FORMAT, "device": device, "name": entry["name"],
-                "program": entry.get("program"), "app_version": self.version,
+                "program": entry.get("program"), "program_mode": entry.get("program_mode") or PROGRAM_RUN,
+                "app_version": self.version,
                 "config_dir": self.store.config_dir}
         tmp = path + _TMP
         try:
@@ -1967,10 +2337,13 @@ class ProfileService(Service):
         except CommandError:
             name = NEW_NAME % (len(idx["profiles"]) + 1)
         program = meta.get("program") if isinstance(meta.get("program"), str) else None
-        idx["profiles"].append({"id": pid, "name": name,
-                                "picture": PICTURE_FILE if os.path.isfile(
-                                    os.path.join(folder, PICTURE_FILE)) else None,
-                                "program": program or None})
+        entry = {"id": pid, "name": name,
+                 "picture": PICTURE_FILE if os.path.isfile(
+                     os.path.join(folder, PICTURE_FILE)) else None,
+                 "program": program or None}
+        if program and meta.get("program_mode") == PROGRAM_FOCUS:
+            entry["program_mode"] = PROGRAM_FOCUS
+        idx["profiles"].append(entry)
         self.store.save_index(dev, idx)
         self.publish("changed", device=dev)
         if program:

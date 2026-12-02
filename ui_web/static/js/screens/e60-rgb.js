@@ -7,6 +7,7 @@ import { h, icon, clear, toast, makeScope } from "../ui.js";
 import { colorField, rangeRow, field } from "../rgbkit.js";
 import { frame, statusBar, watchApplied } from "./e60-common.js";
 import { buildPerKey } from "./e60-perkey.js";
+import { directionText } from "../effect-preview.js";
 
 // The same effect signs as the Everest Max's effect list (symbols in index.html).
 const E60_FX_ICON = { static: "sun", breathing: "breath", wave: "wave", tornado: "tornado",
@@ -104,7 +105,7 @@ export async function mount(el) {
       mode = field(t("rgb_colormode_label").replace(/:$/, ""), sel, "fx-mode");
     }
     if (kinds.length) {
-      const sel = choice("fx-dir", kinds.map((d) => ({ value: d.id, label: d.label })), dirId, (v) => { s.direction = v; preview(); });
+      const sel = choice("fx-dir", kinds.map((d) => ({ value: d.id, label: directionText(d.label) })), dirId, (v) => { s.direction = v; preview(); });
       dir = field(t("rgb_direction_label").replace(/:$/, ""), sel, "fx-dir");
     }
     if (e.has_brightness) {

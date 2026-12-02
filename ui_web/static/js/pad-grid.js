@@ -1,6 +1,6 @@
 // A pad as a grid of square key tiles: the phone page's DisplayPad and virtual pads.
 //
-//   padGrid({rows, cols, keys, onPress, onEdit, onHold, keyImage}) -> {el, update(keys), pressed(idx), failed(idx), live(idx, text, state)}
+//   padGrid({rows, cols, keys, onPress, onEdit, onHold, keyImage}) -> {el, update(keys), pressed(idx), failed(idx), flash(idx, look), live(idx, text, state), progress(idx, fraction, active)}
 //
 // keys: {idx: {image, text, text_style, rev}}, idx = row * 8 + col whatever the grid's size (the
 // virtual pads' numbering; the caller maps the real DisplayPad's 0..11 onto it). `text` is a
@@ -16,6 +16,16 @@
 // and a PC info key have extra {kind: "clock"|"pc_info", sub, style | pct} and are drawn by live-look.js.
 // A plugin's frame has extra {kind: "frame", frame: "data:image/png;base64,..."} and fills the tile.
 // A key picture that is a .gif plays (an animated GIF from bc.image).
+// A pop-up menu that is open (menuKeys() below turns the pad's keys into its view): the menu key is
+// {menuClose: true} (an X, class "menuclose"), every key without an item {dark: true} (class "dark",
+// no picture), the items keys of their own with image, text and live.
+// progress(idx, fraction, active) puts the progress ring of a key on its tile (fraction 0..1, null = the
+// length is unknown: the whole ring) and takes it off when active is false (the events vpads.key_progress
+// and displaypad.key_progress carry {fraction, active}; a step list and a sound share the one ring).
+//
+// flash(idx, {color, image, ms}) is a notification rule's flash (the events vpads.key_flash and
+// displaypad.key_flash): a coloured overlay that blinks (500 ms on, 500 ms off) or the picture `image`
+// (a data URL) over the tile, for `ms` milliseconds; a newer call on the same tile replaces it.
 //
 // The tiles fill the grid's box (the box sets container-type: size): as large as fit in its
 // width and its height, so they stay square in portrait and in landscape.
@@ -26,13 +36,66 @@ import { TEXT_DEFAULT, textLayer } from "./key-text.js";
 import { statusLook } from "./status-look.js";
 import { liveLook } from "./live-look.js";
 import { holdState, HOLD_MS } from "./hold.js";
+import { setRing } from "./sound-ring.js";
 
 export const GRID_COLS = 8;
 const FLASH_MS = 10000;
 
+/** A notification rule's flash on a tile's `face` element: see flash() in the head comment. Returns a function
+ *  that takes it off at once (it also goes by itself after look.ms), or null when look is not a colour or a picture. */
+export function showFlash(face, look) {
+  if (!face || !look || typeof look !== "object") return null;
+  const ms = Math.max(500, Math.min(60000, Number(look.ms) || 5000));
+  const ov = h("span", { class: "nflash", "aria-hidden": "true" });
+  ov.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:3;border-radius:inherit;overflow:hidden";
+  if (typeof look.image === "string" && look.image.startsWith("data:image/")) {
+    const im = h("img", { alt: "", draggable: "false", src: look.image });
+    im.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
+    ov.append(im);
+  } else if (typeof look.color === "string" && /^#[0-9a-fA-F]{6}$/.test(look.color)) {
+    ov.style.background = look.color;
+    const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!calm && ov.animate) {
+      ov.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0, offset: 0.5001 }, { opacity: 0 }],
+        { duration: 1000, iterations: Infinity });
+    }
+  } else return null;
+  face.querySelectorAll(":scope > .nflash").forEach((old) => old.remove());
+  face.append(ov);
+  const timer = setTimeout(() => ov.remove(), ms);
+  return () => { clearTimeout(timer); ov.remove(); };
+}
+
 /** Font size of a live text in container widths: as large as the text allows (monospace digits). */
 export function liveSize(text) {
   return Math.max(8, Math.min(30, Math.floor(150 / Math.max(1, String(text).length))));
+}
+
+/** The keys of a pad while a pop-up menu is open on it (`menu` as displaypad.keys / vpads.keys tell it:
+ *  {key, slots: {"<idx>": {item, type, text, image | shown, live?}}}): the menu key becomes {menuClose: true},
+ *  each slot {image, text, live, rev}, every other key of `all` (the grid's key indices, see gridIndices) {dark: true}.
+ *  `map` turns a device's key index into the grid's (the DisplayPad's 0..11 onto row * 8 + col); `rev` gives a slot's
+ *  picture version (a live frame fetched again). `keys` is only read for nothing: the page is not seen. */
+export function menuKeys(keys, menu, map = (i) => i, all = null, rev = () => 0) {
+  if (!menu || typeof menu !== "object") return keys;
+  const out = {};
+  const slots = menu.slots && typeof menu.slots === "object" ? menu.slots : {};
+  const mk = map(Number(menu.key));
+  for (const idx of all || Object.keys(keys || {}).map(Number)) out[idx] = { dark: true };
+  for (const [k, s] of Object.entries(slots)) {
+    if (!s || typeof s !== "object") continue;
+    const gi = map(Number(k));
+    out[gi] = { image: s.shown || s.image || "", text: s.text || null, live: s.live && typeof s.live === "object" ? s.live : null, rev: rev(Number(k)) };
+  }
+  out[mk] = { menuClose: true };
+  return out;
+}
+
+/** Every key index of a rows x cols grid (row * 8 + col). */
+export function gridIndices(rows, cols) {
+  const out = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out.push(r * GRID_COLS + c);
+  return out;
 }
 
 function textOf(key) {
@@ -108,7 +171,22 @@ export function padGrid({ rows, cols, keys, onPress, onEdit, onHold, keyImage })
   function setKey(idx, key) {
     const tile = tiles.get(idx);
     if (!tile) return;
-    const path = key && typeof key.image === "string" && key.image ? key.image : null;
+    // A pop-up menu is open: a key without an item is dark, the menu key an X (see menuKeys).
+    const dark = !!(key && key.dark), close = !!(key && key.menuClose);
+    tile.btn.classList.toggle("dark", dark);
+    tile.btn.classList.toggle("menuclose", close);
+    if (dark || close) {
+      tile.btn.classList.add("empty");
+      tile.btn.setAttribute("aria-label", close ? t("dp_menu_close") : "");
+      setLive(idx, null, null, false, null);
+      const old = tile.face.querySelector(".keytext");
+      if (old) old.remove();
+      tile.text = null;
+      if (tile.src !== null) { tile.src = null; tile.rev = null; tile.want++; tile.img.hidden = true; tile.img.removeAttribute("src"); }
+      return;
+    }
+    // shown: the picture of the state a key with states is in (else its own)
+    const path = key && typeof key.shown === "string" && key.shown ? key.shown : key && typeof key.image === "string" && key.image ? key.image : null;
     const rev = key && key.rev != null ? key.rev : null;
     const cfg = textOf(key);
     const label = (cfg && cfg.text) || t("remote_key", { n: tileNumber(idx) });
@@ -167,9 +245,9 @@ export function padGrid({ rows, cols, keys, onPress, onEdit, onHold, keyImage })
     } else if (state !== "done") stopFlash(tile);
   }
 
-  /** A plugin's picture for the key (a PNG data URL in vpads.key_live, kind "frame"). */
+  /** A plugin's picture for the key (a PNG data URL, or an animated GIF for a weather key, in vpads.key_live, kind "frame"). */
   function setFrame(tile, url) {
-    if (typeof url !== "string" || !url.startsWith("data:image/png;base64,")) return;
+    if (typeof url !== "string" || !/^data:image\/(png|gif);base64,/.test(url)) return;
     tile.btn.classList.remove("empty");
     if (tile.live && tile.live.frame === url) return;
     tile.live = { text: "", state: "", frame: url };
@@ -236,6 +314,7 @@ export function padGrid({ rows, cols, keys, onPress, onEdit, onHold, keyImage })
 
   function update(next) {
     const all = next && typeof next === "object" ? next : {};
+    syncMenu(all);
     for (const idx of tiles.keys()) setKey(idx, all[idx] || all[String(idx)] || null);
   }
 
@@ -258,7 +337,40 @@ export function padGrid({ rows, cols, keys, onPress, onEdit, onHold, keyImage })
     b.classList.add("err");
   }
 
+  /** A notification rule's flash: see the head comment. */
+  function flash(idx, look) {
+    const tile = tiles.get(Number(idx));
+    if (!tile) return;
+    stopNotify(tile);
+    tile.notify = showFlash(tile.face, look);
+  }
+  function stopNotify(tile) {
+    if (tile.notify) { tile.notify(); tile.notify = null; }
+  }
+
+  /** THE ring of a key (a running step list or a playing sound, the core says which): see sound-ring.js. */
+  // While a pop-up menu is open (a tile is dark or the menu's X) the page's rings are not shown: the tiles
+  // are the menu's, not the keys'. They are kept and put back when the menu closes.
+  const rings = new Map();           // idx -> {fraction} of a ring that is on
+  let menuOpen = false;
+  function progress(idx, fraction, active) {
+    const tile = tiles.get(Number(idx));
+    if (!tile) return;
+    if (active) rings.set(Number(idx), { fraction }); else rings.delete(Number(idx));
+    if (menuOpen && active) return;
+    setRing(tile.face, fraction, !!active);
+  }
+  function syncMenu(all) {
+    const open = Object.values(all).some((k) => k && (k.dark || k.menuClose));
+    if (open === menuOpen) return;
+    menuOpen = open;
+    for (const [idx, r] of rings) {
+      const tile = tiles.get(idx);
+      if (tile) setRing(tile.face, r.fraction, !open);
+    }
+  }
+
   update(keys);
-  return { el, update, pressed, failed, live: (idx, text, state, extra) => setLive(idx, text, state, true, extra),
-    destroy: () => { for (const tile of tiles.values()) { clearTimeout(tile.flashTimer); tile.stopHold(); } clear(el); } };
+  return { el, update, pressed, failed, flash, progress, live: (idx, text, state, extra) => setLive(idx, text, state, true, extra),
+    destroy: () => { for (const tile of tiles.values()) { clearTimeout(tile.flashTimer); stopNotify(tile); tile.stopHold(); } clear(el); } };
 }

@@ -50,6 +50,8 @@ export function toast(msg, kind, opts) {
   if (action) {
     el.append(h("button", { class: "btn", type: "button", onclick: () => { close(); action.fn(); } }, action.label));
   }
+  // A notice with a button stays a while (15 s): it can be sent away at once.
+  if (action) el.append(h("button", { class: "toastx", type: "button", title: t("ui_close"), "aria-label": t("ui_close"), onclick: close }, icon("close")));
   host.append(el);
   setTimeout(close, (opts && opts.ms) || (kind === "err" ? 6000 : 3000));
   return el;
@@ -116,10 +118,13 @@ export function modal({ title, body, buttons, onClose }) {
 export function promptDialog({ title, label, value = "" }) {
   return new Promise((resolve) => {
     const input = h("input", { class: "field", id: "dlg-input", type: "text", value, autocomplete: "off" });
-    const ok = (close) => () => { const v = input.value.trim(); if (v) close(v); };
+    // An empty name says so (and keeps the dialog), instead of the button doing nothing.
+    const err = h("p", { class: "help", role: "alert", hidden: true, style: "color:var(--danger);margin:6px 0 0" }, t("ui_name_missing"));
+    input.addEventListener("input", () => { err.hidden = true; });
+    const ok = (close) => () => { const v = input.value.trim(); if (v) close(v); else { err.hidden = false; input.focus(); } };
     const { dlg } = modal({
       title,
-      body: h("div", null, h("label", { class: "lab", for: "dlg-input" }, label), input),
+      body: h("div", null, h("label", { class: "lab", for: "dlg-input" }, label), input, err),
       buttons: (close) => [
         h("button", { class: "btn", type: "button", onclick: () => close(null) }, t("ui_cancel")),
         h("button", { class: "btn primary", type: "button", onclick: ok(close) }, t("ui_ok")),

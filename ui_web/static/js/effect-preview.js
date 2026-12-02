@@ -38,6 +38,13 @@ const mix = (a, b, f) => a.map((v, i) => Math.round(v + (b[i] - v) * f));
 const scale = (c, f) => c.map((v) => Math.round(v * f));
 
 /** Direction text of either device -> "l2r" | "r2l" | "t2b" | "b2t" | "cw" | "ccw". */
+/** What a direction list shows for a stored label: "→ L→R" is "L→R" (the leading glyph said the same as the
+ *  label, two arrows in a row); "↻ CW" keeps its glyph. The stored value is not touched. */
+export function directionText(label) {
+  const m = /^[→←↑↓]\s+(\S*[→←↑↓]\S*)$/.exec(String(label));
+  return m ? m[1] : String(label);
+}
+
 export function parseDirection(d) {
   const s = String(d == null ? "" : d);
   if (/ccw/i.test(s)) return "ccw";

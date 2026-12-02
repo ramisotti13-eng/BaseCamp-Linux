@@ -42,8 +42,10 @@ function ensureSymbols() {
 
 // ── frame ──────────────────────────────────────────────────────────────────
 
+// The order of every device's rail: profiles, key binding, lighting, macros, the device's own page, settings
+// (the Makalu had key binding first, the Everest Max lighting first).
 const RAIL = [
-  ["rgb", "bulb", "em_rail_rgb"], ["keys", "keys", "em_rail_keys"],
+  ["keys", "keys", "em_rail_keys"], ["rgb", "bulb", "em_rail_rgb"],
   ["macro", "macro-m", "em_rail_macro"], ["display", "dial", "em_rail_display"], ["settings", "sliders", "em_rail_settings"],
 ];
 
@@ -87,7 +89,7 @@ const HIDDEN_KINDS = new Set(["per_key_preview"]);
 export function jobLabel(job) {
   const k = "em_job_" + (job.kind === "per_key" && job.effects ? "per_key_fx" : job.kind === "per_key" && job.persist ? "persist" : job.kind);
   const s = t(k, { d: job.button != null ? job.button + 1 : "", effect: job.effect || "", mode: job.mode || "" });
-  return s === k ? t("em_job_other", { kind: job.kind }) : s;
+  return s === k ? t("em_job_other") : s;   // never the internal job name
 }
 
 /** A thin progress bar for a job; indeterminate (moving) while there is no percentage yet. */

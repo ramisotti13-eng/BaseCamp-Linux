@@ -2152,7 +2152,8 @@ class DisplayPadActionsDialog(ctk.CTkToplevel):
             dbl_value=self._dbl_cmd[idx].get() if idx < len(self._dbl_cmd) else "",
             page_target=self._page_targets[idx],
             hue_target=self._hue_bri_target.get(idx, ""),
-            page_exists=lambda name: self._panel._page_id_by_name(name) is not None)
+            page_exists=lambda name: self._panel._page_id_by_name(name) is not None,
+            old_chain=self._panel._get_extra_actions(idx))
         action, extra = built["action"], built["extra"]
         target, double = built["target"], built["double"]
         self._saving = True

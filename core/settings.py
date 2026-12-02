@@ -17,7 +17,8 @@ and act on that folder only, as before. The 4.0 device profiles are the
 once without changing them.
 
 Events: ``settings.profile_loaded {name, count}``, ``settings.profiles_changed``,
-``settings.restored {count}``, ``settings.saved_colors_changed {colors}``. Loading a profile or restoring a backup does not
+``settings.restored {count}``, ``settings.saved_colors_changed {colors}``,
+``settings.animations_changed {enabled}``. Loading a profile or restoring a backup does not
 refresh live panels (it never did); the event lets an interface that wants to
 do so.
 """
@@ -154,6 +155,16 @@ class SettingsService(Service):
         Base Camp does; nothing is remembered while it is off."""
         self.config.save_remember_window(bool(enabled))
 
+    def animations(self):
+        return self.config.load_animations()
+
+    def set_animations(self, enabled):
+        """On: the keys the app draws itself move (weather symbols). Every
+        interface and the pad follow at once (settings.animations_changed)."""
+        enabled = bool(enabled)
+        self.config.save_animations(enabled)
+        self.publish("animations_changed", enabled=enabled)
+
     # ── Commands ───────────────────────────────────────────────────────────
     def commands(self):
         return {
@@ -166,6 +177,7 @@ class SettingsService(Service):
             "set_autostart": self._cmd_set_autostart,
             "set_splash": self._cmd_set_splash,
             "set_remember_window": self._cmd_set_remember_window,
+            "set_animations": self._cmd_set_animations,
             "interface": lambda: {"interface": self.interface()},
             "set_interface": lambda interface: {"interface": self.set_interface(interface)},
             "get": self._cmd_get,
@@ -213,8 +225,13 @@ class SettingsService(Service):
         self.set_remember_window(enabled)
         return {"remember_window": self.remember_window()}
 
+    def _cmd_set_animations(self, enabled):
+        self.set_animations(enabled)
+        return {"animations": self.animations()}
+
     def _cmd_get(self):
         return {"autostart": self.autostart(), "splash": self.splash(),
                 "remember_window": self.remember_window(),
+                "animations": self.animations(),
                 "interface": self.interface(),
                 "profiles": self.profiles(), "active_profile": self.active_profile()}

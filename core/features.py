@@ -18,6 +18,9 @@ Every optional feature is in FEATURES. One line registers a new one:
               on the first run that knows the feature; the answer is stored
               and never asked again.
     route, el where its own settings are (the page's "Settings" link)
+    check     () -> "" or a reason code: this system cannot do what the
+              feature needs. The row says "available": false and "reason";
+              the switch cannot be turned on.
 
 What "off" means is up to each feature's code; what they share is here:
 
@@ -34,8 +37,8 @@ Commands: features.get -> {features: [...], off_types: [...]},
 features.set {feature, on} -> the same.
 
 A feature that needs platform work still to come on this system
-(core/platform/syscheck_items.later_switches(); none on any system since
-W2) is off and not available:
+(core/platform/syscheck_items.later_switches(); on Windows the
+notification keys) is off and not available:
 features.get gives it "available": false and "later": true, features.set
 refuses it (code "later").
 """
@@ -47,7 +50,7 @@ import threading
 from collections import namedtuple
 
 from core.commands import CommandError
-from core.platform import syscheck_items
+from core.platform import focus_watch, syscheck_items
 from core.service import Service
 
 log = logging.getLogger("basecamp.core.features")
@@ -55,8 +58,8 @@ log = logging.getLogger("basecamp.core.features")
 STORE_FILE = "features.json"
 GROUPS = ("integrations", "light", "keys", "other")
 
-Feature = namedtuple("Feature", "id group types service commands default in_use route el")
-Feature.__new__.__defaults__ = ((), None, (), False, None, None, None)
+Feature = namedtuple("Feature", "id group types service commands default in_use route el check")
+Feature.__new__.__defaults__ = ((), None, (), False, None, None, None, None)
 
 
 # ── What the configuration already uses ──────────────────────────────────────
@@ -102,15 +105,21 @@ def _walk(obj, found, depth=0):
                 _walk(val, found, depth + 1)
 
 
-def used_types(config_dir):
-    """The key action and macro step types in the user's configuration: the
-    key, macro and pad files and the profiles' copies of them."""
-    found = set()
+def config_files(config_dir):
+    """The files that hold key actions: the key, macro and pad files and the
+    profiles' copies of them (at most _MAX_FILES, in a stable order)."""
     paths = [os.path.join(config_dir, n) for n in _KEY_FILES]
     paths += sorted(glob.glob(os.path.join(config_dir, "displaypad_pages", "*.json")))
     paths += sorted(glob.glob(os.path.join(config_dir, "virtual_pads", "*", "pad.json")))
     paths += sorted(glob.glob(os.path.join(config_dir, "profiles", "**", "*.json"), recursive=True))
-    for path in paths[:_MAX_FILES]:
+    return paths[:_MAX_FILES]
+
+
+def used_types(config_dir):
+    """The key action and macro step types in the user's configuration: the
+    key, macro and pad files and the profiles' copies of them."""
+    found = set()
+    for path in config_files(config_dir):
         data = _read_json(path)
         if data is not None:
             try:
@@ -163,11 +172,19 @@ def _dashboard_in_use(_feature, scan):
     return scan.exists("dashboard.json")
 
 
+def _focus_unavailable():
+    """Why the focused window cannot be followed on this desktop, or ""."""
+    return focus_watch.available()[1] or focus_watch.last_failure
+
+
 # ── The registry ─────────────────────────────────────────────────────────────
 
 FEATURES = [
     Feature("spotify", "integrations", types=("spotify",), commands=("spotifykeys.",),
             in_use=_types_in_use),
+    Feature("discord", "integrations", types=("discord",), commands=("discord.",),
+            in_use=_types_in_use, route="settings/discord"),
+    Feature("steam", "integrations", types=("steam",), commands=("steam.",), in_use=_types_in_use),
     Feature("openrgb", "integrations", types=("openrgb",), commands=("openrgb.",),
             in_use=_openrgb_in_use, route="settings", el="settings-openrgb"),
     Feature("companion", "integrations", service="companion", commands=("companion.",),
@@ -181,28 +198,40 @@ FEATURES = [
     Feature("scenes", "light", types=("scene",), commands=("scenes.",),
             in_use=_scenes_in_use, route="settings/scenes"),
     Feature("net_keys", "keys", types=("http", "mqtt"), in_use=_types_in_use),
-    Feature("timer_keys", "keys", types=("timer", "stopwatch", "counter"), in_use=_types_in_use),
+    Feature("timer_keys", "keys", types=("timer", "stopwatch", "counter", "countdown"),
+            in_use=_types_in_use),
+    Feature("info_keys", "keys", types=("weather", "calendar"), commands=("livekeys.",),
+            in_use=_types_in_use),
+    Feature("window_keys", "keys", types=("window",), commands=("windowkeys.",),
+            in_use=_types_in_use),
+    Feature("notify_keys", "keys", commands=("notify_keys.",), route="settings/notify-keys"),
     Feature("status_keys", "keys", types=("status",), commands=("statuskeys.",),
             in_use=_types_in_use),
     Feature("profile_keys", "keys", types=("profile",), in_use=_types_in_use),
+    Feature("soundboard_mic", "keys", service="virtual_mic", commands=("virtual_mic.",),
+            route="settings", el="settings-sound-keys"),
     Feature("game_mode", "other", service="game_mode", commands=("game_mode.",),
             route="settings", el="settings-game-mode"),
     Feature("everest_live", "other", service="everest_live", commands=("everest_live.",),
             route="everest_max/display", el="ev-card"),
+    Feature("profile_focus", "other", check=_focus_unavailable),
+    Feature("downloads", "other", commands=("downloads.",), route="settings/downloads"),
     Feature("dashboard", "other", commands=("dashboard.",), in_use=_dashboard_in_use,
             route="displaypad/pads", el="vp-dashboard"),
+    Feature("pad_mirror", "other", commands=("mirror.",), route="displaypad/settings", el="mirror-card"),
     Feature("remote", "other", service="remote", route="settings/remote"),
     Feature("system_check", "other", default=True, route="settings/system"),
 ]
 
 
 #: Plain names for the core's messages (the interface has its own strings).
-NAMES = {"spotify": "Spotify", "openrgb": "OpenRGB", "companion": "Companion",
+NAMES = {"spotify": "Spotify", "discord": "Discord", "steam": "Steam", "openrgb": "OpenRGB", "companion": "Companion",
          "homeassistant": "Home Assistant", "session_lighting": "Session lighting",
          "effects": "Lighting effects", "scenes": "Scenes", "net_keys": "HTTP and MQTT keys",
-         "timer_keys": "Timer keys", "status_keys": "Status keys",
-         "profile_keys": "Switch profile keys", "game_mode": "Game mode",
-         "dashboard": "The dashboard", "remote": "Remote access",
+         "timer_keys": "Timer keys", "info_keys": "Weather and calendar keys", "window_keys": "Window keys", "status_keys": "Status keys",
+         "profile_keys": "Switch profile keys", "profile_focus": "Profiles follow the focused window", "notify_keys": "Notification keys", "downloads": "Downloads",
+         "soundboard_mic": "Sound keys into the microphone", "game_mode": "Game mode",
+         "dashboard": "The dashboard", "pad_mirror": "Window on the DisplayPad", "remote": "Remote access",
          "system_check": "The system check"}
 
 
@@ -361,6 +390,16 @@ class FeaturesService(Service):
         with self._lock:
             return bool(self._states.get(fid, f.default))
 
+    @staticmethod
+    def _reason(f):
+        if f.check is None:
+            return ""
+        try:
+            return f.check() or ""
+        except Exception:
+            log.exception("%s: the availability check failed", f.id)
+            return ""
+
     def is_type_on(self, type_id):
         for f in self.features:
             if type_id in f.types:
@@ -390,12 +429,16 @@ class FeaturesService(Service):
         out = []
         for f in self.features:
             available = (not f.service or self._own(f) is not None) and f.id not in self.later
+            reason = self._reason(f)
             row = {"id": f.id, "group": f.group, "on": self.is_on(f.id),
                    "default": bool(f.default), "types": list(f.types),
                    "own": bool(f.service), "available": available,
                    "route": f.route, "el": f.el}
             if f.id in self.later:
                 row["later"] = True
+            if reason:
+                row["available"] = False
+                row["reason"] = reason
             out.append(row)
         return {"features": out, "groups": list(GROUPS), "off_types": self.off_types()}
 
@@ -408,6 +451,9 @@ class FeaturesService(Service):
             raise CommandError("on must be true or false")
         if f.id in self.later:
             raise CommandError("%s is not available yet on this system" % f.id, code="later")
+        if on and self._reason(f):
+            raise CommandError("%s is not available on this desktop (%s)" % (f.id, self._reason(f)),
+                               code="unavailable")
         if f.service:
             svc = self._own(f)
             if svc is None or not hasattr(svc, "set_feature_enabled"):

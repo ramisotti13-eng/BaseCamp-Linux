@@ -23,7 +23,7 @@ export async function mount(el) {
   function row(f) {
     const id = "feat-sw-" + f.id;
     const box = h("input", { type: "checkbox", role: "switch", id, checked: !!f.on,
-      disabled: !f.available || S.busy.has(f.id), "aria-describedby": "feat-desc-" + f.id });
+      disabled: (!f.available && !f.on) || S.busy.has(f.id), "aria-describedby": "feat-desc-" + f.id });
     box.addEventListener("change", async () => {
       const want = box.checked;
       S.busy.add(f.id);
@@ -35,7 +35,8 @@ export async function mount(el) {
       toast(t(want ? "feat_now_on" : "feat_now_off", { name: features.label(f.id) }), "ok");
       draw(id);
     });
-    const note = !f.available ? t(f.later ? "feat_later" : "feat_unavailable") : null;
+    const why = f.reason ? t("focus_why_" + f.reason) : "";
+    const note = !f.available ? (f.reason ? t("feat_unavailable_why", { why }) : t(f.later ? "feat_later" : "feat_unavailable")) : null;
     return h("div", { class: "featrow" + (f.on ? " on" : ""), id: "feat-" + f.id },
       h("label", { class: "featsw", for: id }, box, h("span", { class: "featname" }, features.label(f.id))),
       f.on && f.available ? settingsLink(f) : null,

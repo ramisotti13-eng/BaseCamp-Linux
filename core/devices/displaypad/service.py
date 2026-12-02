@@ -31,11 +31,13 @@ Events (topic displaypad.<name>), all JSON:
   key_frame {idx}                  a widget's frame arrived for a key
   key_error {idx}                  an HTTP or MQTT key failed (it flashes red)
   settings_changed {rotation, brightness, debounce, min_ms}
-  page_switched {page, prev, show_hints}
+  page_switched {page, prev, show_hints[, origin]}
   key_changed {page, idx, origin}  pages_changed {origin}
   page_cleared {page, origin}      page_deleted {page}
   hints_show {page, name, note, keys, show}   hints_hide {}
   power_changed {auto_off, lock, locked, sleeping, dark, screen, watching}
+  mirror {on}                      a window or region is shown across the keys (core/mirror)
+  mirror_ended {reason}            the pad went away while it was shown (reason "pad_gone")
 
 The clock and PC-info keys (live.py), the auto-off and the lock screen
 (power.py) run on the scheduler too. A live key's picture goes the way a
@@ -47,30 +49,36 @@ reaches PadPower.
 `origin` is whatever the caller of a change passed: an interface that has
 already shown its own change passes its own and leaves those events alone.
 """
+import json
 import os
 import queue
 import threading
 import time
 
+from core import key_menu, key_steps, key_tree
+from core.key_ring import RingBoard as KeyRingBoard, event_payload as ring_payload
 from core.commands import CommandError
 from core.service import Service
 from core.devices.displaypad import images as dpi
+from core.devices.displaypad.frame_queue import FrameQueue
 from core.devices.displaypad import panel_anim
 from core.devices.displaypad import library as dplib
 from core.devices.displaypad import protocol
 from core.devices.displaypad.actions import (
-    ActionRunner, DispatcherActionEnv, parse_set_key,
+    ActionRunner, DispatcherActionEnv, ZERO_SKIP, parse_set_key,
     action_type_entries, label_key, SECONDARY_TYPES, SEPARATOR,
 )
+from core.devices.displaypad import menu_tiles
 from core.devices.displaypad.live import (
-    LiveKeys, render_error_key, render_startup_logo as dpl_render_startup_logo,
+    LiveKeys, draw_progress_ring, key_spec, render_error_key, render_startup_logo as dpl_render_startup_logo,
     save_png, split_screen)
-from core.devices.displaypad.pages import PageModel
+from core.devices.displaypad.pages import STATE_FORBIDDEN, PageModel
 from core.devices.displaypad.power import LOCK_MODES, PadPower
 import shared.config as _cfg
 from shared.config import (
     FRAME_DIR,
     _load_displaypad_page_hints, _save_displaypad_page_hints,
+    _load_displaypad_page_home, _save_displaypad_page_home,
     _save_hint_box_settings, _save_to_dp_fs_library,
     _save_to_dp_library, _save_displaypad_buttons, _save_displaypad_fullscreen,
     _load_displaypad_rotation, _save_displaypad_rotation,
@@ -95,7 +103,12 @@ def _dbg(msg):
 class DisplayPadService(Service):
     name = "displaypad"
 
+    MIRROR_POLL_MS = 50
     UPLOAD_RETRIES = 5
+    #: Closing a menu for these reasons sends nothing: the page switch, the
+    #: lock screen, a gone pad or the end of the application bring the pad's
+    #: next picture themselves.
+    NO_UPLOAD_REASONS = ("page", "lock", "gone", "stop")
 
     def __init__(self, app, transport=None, env=None, translate=None,
                  plugin_types=None, res_path=None, clock=None, metrics=None,
@@ -115,14 +128,27 @@ class DisplayPadService(Service):
         self.runner.flash_error = self._flash_error
         self.runner.live_key = self._live_key
         self.runner.status_toggle = self._status_press
-        self.runner.toggled = self._toggle_shown
+        self.runner.toggled = self._state_shown
+        self.runner.progress = self._run_progress
+        self.runner.set_state = self.apply_set_state
+        # A pop-up menu (core/key_menu.py): a third picture the pad can show
+        # beside the page and the lock screen. `menu_tiles` {key: path} while
+        # one is open.
+        self.menu = key_menu.MenuHost(
+            app.scheduler, on_open=self._menu_opened, on_close=self._menu_closed,
+            run_item=self._menu_item, rows=2, cols=protocol.KEYS_PER_ROW, stride=protocol.KEYS_PER_ROW)
+        self.menu_tiles = None
+        self.runner.popup = self._popup_pressed
         # A page given to Bitfocus Companion (core/companion) is drawn and
         # pressed by Companion; see the section "Pages given to Companion".
         self.model.given = self.given_page
         self._keys_held = set()         # keys seen down (by the thread holding the pad)
         self._leave_handle = None       # holding key 1 of a given page leaves it
         self._flashing = set()          # keys showing the red tile (or being put back)
-        self._own_frames = {}           # key -> handle: a toggle key's own picture is queued
+        self._notify_runs = {}          # key -> the notification flash running on it
+        self._own_frames = {}           # key -> handle: a key's own picture is queued
+        self.rings = KeyRingBoard()     # the progress ring of every key (steps, sound)
+        self._ring_keys = set()         # keys whose ring frame went to the pad
         self._own_actions = None
 
         # Hooks an interface fills in (attach_host).
@@ -168,7 +194,12 @@ class DisplayPadService(Service):
         self.warned_quirk = False
         self.anim_thread = None
         self.anim_stop = threading.Event()
-        self.upload_queue = queue.Queue()
+        # The pad mirror (core/mirror/service.py): a LatestFrame of composed 800 x 240
+        # frames, or None. While it is set the worker writes it (_run_mirror).
+        self.mirror = None
+        self.mirror_fps = 10
+        # Only the newest still picture per key and page waits (frame_queue).
+        self.upload_queue = FrameQueue()
         # Serialises every USB session (manual upload, animation, plugin worker)
         # so two of them can never hold interface 1/3 at once. Without this the
         # check-and-set on the uploading/animating bools races between the
@@ -210,6 +241,13 @@ class DisplayPadService(Service):
         self.live.on_shown = self._status_shown
         self.live.spotify = self._spotify_state
         self.live.spotify_shown = self._spotify_shown
+        self.live.steam = self._steam_state
+        self.live.steam_shown = self._steam_shown
+        self.live.feeds = self._feed_data
+        self.live.feeds_shown = self._feeds_shown
+        self.live.animations = self._animations_setting()
+        self.live.gate = self._animation_gate
+        self.live.busy = lambda idx: self.upload_queue.has_still(idx, self._frame_tag())
         if session_events is None:
             def session_events():
                 from core.platform.session import session_events as make
@@ -283,14 +321,27 @@ class DisplayPadService(Service):
         """Main's clock and PC-info keys drawn (before Main is sent), the
         live keys following the page from here on, the auto-off armed and
         the session watched if a lock screen is set."""
+        self.live.animations = self._animations_setting()
         self.live.refresh(push=False)
         for topic in ("page_switched", "key_changed", "page_cleared"):
             self._live_unsubs.append(self.bus.subscribe(
                 "displaypad." + topic, self._follow_for_live))
         self._live_unsubs.append(self.bus.subscribe(
+            "sounds.playing", self._sounds_event))
+        self._live_unsubs.append(self.bus.subscribe(
             "statuskeys.changed", self._status_event))
         self._live_unsubs.append(self.bus.subscribe(
             "spotifykeys.changed", self._spotify_event))
+        self._live_unsubs.append(self.bus.subscribe(
+            "steamkeys.changed", self._steam_event))
+        self._live_unsubs.append(self.bus.subscribe(
+            "livekeys.changed", self._feed_event))
+        self._live_unsubs.append(self.bus.subscribe(
+            "settings.animations_changed", self._animations_event))
+        for topic in ("pages_changed", "page_deleted"):
+            self._live_unsubs.append(self.bus.subscribe(
+                "displaypad." + topic, self._countdown_event))
+        self._countdowns_report()
         self.power.start()
 
     @property
@@ -314,6 +365,7 @@ class DisplayPadService(Service):
         the USB lock is taken once as proof that nobody is inside libusb
         any more (tearing down while one is aborts the process)."""
         self.closing.set()
+        self.close_menu("stop")
         self.plugin_worker_stop.set()
         self.monitor_stop.set()
         self.anim_stop.set()
@@ -327,6 +379,9 @@ class DisplayPadService(Service):
             unsub()
         self._live_unsubs = []
         self.live.stop()
+        lf = self.app.service("livekeys")
+        if lf is not None:
+            lf.set_countdowns("dp", {}, None)
         self.power.stop()
         if self.usb_lock.acquire(timeout=3.0):
             self.usb_lock.release()
@@ -341,6 +396,9 @@ class DisplayPadService(Service):
             "switch_page": self._cmd_switch_page,
             "press_key": self._cmd_press_key,
             "set_action": self._cmd_set_action,
+            "set_state": self._cmd_set_state,
+            "close_menu": self._cmd_close_menu,
+            "menu_templates": self._cmd_menu_templates,
             "set_image": self._cmd_set_image,
             "swap_keys": self._cmd_swap_keys,
             "set_key_text": self._cmd_set_key_text,
@@ -353,6 +411,7 @@ class DisplayPadService(Service):
             "clear_fullscreen": self._cmd_clear_fullscreen,
             "create_page": self._cmd_create_page,
             "rename_page": self._cmd_rename_page,
+            "set_home": self._cmd_set_home,
             "delete_page": self._cmd_delete_page,
             "page_references": self._cmd_page_references,
             "set_page_timeout": self._cmd_set_page_timeout,
@@ -448,7 +507,8 @@ class DisplayPadService(Service):
     def list_pages(self):
         """Every page, by id and name, and the page on the pad. Reads only:
         a page without a stored name is shown with the one it would get."""
-        return {"pages": [{"id": p, "name": self.model.page_name(p)}
+        return {"pages": [{"id": p, "name": self.model.page_name(p),
+                           "home": _load_displaypad_page_home(p)}
                           for p in self.model.available_pages()],
                 "current": self.model.current_page}
 
@@ -484,11 +544,12 @@ class DisplayPadService(Service):
             raise CommandError("a key from 0 to 11 is needed")
         return k
 
-    def _cmd_switch_page(self, page, hints=True):
+    def _cmd_switch_page(self, page, hints=True, origin=None):
         def run():
             target = self.resolve_page(page)
             changed = target != self.model.current_page
-            self.switch_page(target, show_hints=hints is not False)
+            self.switch_page(target, show_hints=hints is not False,
+                             origin=origin if origin in ("editor",) else None)
             return {"page": target, "name": self.model.page_name(target),
                     "changed": changed}
         return self._on_scheduler(run)
@@ -503,12 +564,16 @@ class DisplayPadService(Service):
             except Exception:
                 hints = {}
             fs = self.fullscreen_of(p)
-            return {"page": p, "fullscreen": fs,
+            menu = self._menu_view(p)
+            return {"page": p, "fullscreen": fs, **({"menu": menu} if menu else {}),
                     "panel": self.panel_geometry() if fs else None, "keys": [
                 {"idx": i, "image": imgs.get(str(i)),
                  # what the pad shows: a toggle key's second picture in that state
                  "shown": self.model.shown_image(i, imgs.get(str(i)), p),
                  "action": self.model.get_action_dict(i, p),
+                 "state": self.model.current_state(i, p),
+                 "states": len(self.model.get_states(i, p) or []),
+                 "running": self.runner.steps.running(i) and p == self.model.current_page,
                  "text": self.model.key_text(p, i),
                  "hint": hints.get(str(i), "")} for i in range(NUM_KEYS)]}
         return self._on_scheduler(run)
@@ -522,22 +587,56 @@ class DisplayPadService(Service):
 
     def _cmd_set_action(self, key, type="none", action="", page=None, extra=None,
                         target=None, icon=None, double=None, hint=None, hold=None,
-                        release=None, repeat=None, toggle=None):
+                        release=None, repeat=None, toggle=None, states=None, run=None,
+                        menu=None):
         """One key's action. `hint` (the few words the page's box shows for
         the key, #93) is stored with it when given; None leaves it alone.
-        `toggle` ({type, action, image?}, or false to remove it) gives the
-        key a second state (PageModel.save_page_action)."""
+        `extra` is the step list after the key's own action ({type, action,
+        target?, delay_ms?}, at most 19, a page step only last), `run` its
+        options ({again, on_error}), `states` all the key's states (2 to 8,
+        false to remove them) and `toggle` ({type, action, image?}, or false
+        to remove it) the 4.1.2 form of two states
+        (PageModel.save_page_action). `menu` is the items of a "popup" key
+        (core/key_menu.py; the pictures of its items are checked like a
+        state's), None keeps the stored one."""
+        if isinstance(menu, dict) and isinstance(menu.get("items"), list):
+            menu = dict(menu, items=[
+                dict(it, image=self._picture_arg(it["image"]))
+                if isinstance(it, dict) and it.get("image") not in (None, "") else it
+                for it in menu["items"]])
         if isinstance(toggle, dict) and toggle.get("image") not in (None, ""):
             toggle = dict(toggle, image=self._picture_arg(toggle["image"]))
+        if isinstance(states, list):
+            states = [dict(s, image=self._picture_arg(s["image"]))
+                      if isinstance(s, dict) and s.get("image") not in (None, "") else s
+                      for s in states]
+        try:
+            probe = {"type": type, "actions": extra or []}
+            if states:
+                probe["states"] = states
+            if run is not None:
+                probe["run"] = run
+            if menu is not None:
+                probe["menu"] = menu
+            checked = key_steps.check_key_action(probe, forbidden_state_types=STATE_FORBIDDEN)
+        except key_steps.StepError as e:
+            raise CommandError("set_action: %s" % e, code=e.code) from None
+        extra = checked.get("actions", []) if extra is not None else None
+        if states:
+            states = checked["states"]
+        if run is not None:
+            run = checked.get("run", {})
+        if menu is not None:
+            menu = checked["menu"]
 
-        def run():
+        def go():
             p, k = self._page_arg(page), self._key_arg(key)
             if hint is not None:
                 self.set_key_hint(p, k, str(hint))
             self.save_page_action(p, k, type, action, extra, target=target,
                                   icon=icon, double=double, hold=hold, release=release,
-                                  repeat=repeat, toggle=toggle)
-        self._on_scheduler(run)
+                                  repeat=repeat, toggle=toggle, states=states, run=run, menu=menu)
+        self._on_scheduler(go)
 
     # `idx` is the name the web interface's plan gives the key; `key` is the
     # one every other DisplayPad command uses. Either is taken.
@@ -641,6 +740,29 @@ class DisplayPadService(Service):
     def _cmd_rename_page(self, page, title):
         self._on_scheduler(lambda: self.rename_page(self.resolve_page(page), title))
 
+    def _cmd_set_home(self, page, on):
+        """Pin a page to the home page, or take it off (core/home_pins.py)."""
+        if not isinstance(on, bool):
+            raise CommandError("on must be true or false")
+
+        def run():
+            try:
+                pid = int(page)
+            except (TypeError, ValueError):
+                raise CommandError("no such page", code="no_page") from None
+            if isinstance(page, bool) or pid not in self.model.all_page_ids():
+                raise CommandError("no such page", code="no_page")
+            if on and not _load_displaypad_page_home(pid):
+                hub = self.app.service("home")
+                if hub is not None and hub.count() >= hub.MAX_PINS:
+                    raise CommandError("at most %d cards on the home page" % hub.MAX_PINS,
+                                       code="too_many_pins")
+            _save_displaypad_page_home(pid, on)
+            self.publish("pages_changed", origin=None)
+            self.bus.publish("home.changed")
+            return {"page": pid, "home": on}
+        return self._on_scheduler(run)
+
     def _cmd_delete_page(self, page):
         def run():
             if not self.delete_page(self.resolve_page(page)):
@@ -666,7 +788,7 @@ class DisplayPadService(Service):
     def set_brightness(self, percent):
         """Store the backlight brightness and send it to the pad (0 while
         the pad is turned off, power.py)."""
-        pct = int(percent)
+        pct = protocol.brightness_level(percent)     # the pad knows five levels only
         self.brightness = pct
         self.session_percent = None         # the person's value shows, not a dimmed one
         _save_displaypad_brightness(pct)
@@ -755,9 +877,8 @@ class DisplayPadService(Service):
                 paths.extend(rec["buttons"].values())
             paths.append(rec.get("fullscreen"))
             for a in rec.get("actions") or []:
-                tog = a.get("toggle") if isinstance(a, dict) else None
-                if isinstance(tog, dict):
-                    paths.append(tog.get("image"))     # a toggle key's second picture
+                if isinstance(a, dict):
+                    paths.extend(key_tree.pictures(a))    # the pictures of states and menu items
         try:
             with open(os.path.join(folder, "displaypad_power.json"), encoding="utf-8") as f:
                 paths.append(((json.load(f) or {}).get("lock") or {}).get("picture"))
@@ -807,6 +928,7 @@ class DisplayPadService(Service):
     def _apply_profile_now(self):
         model = self.model
         old_page = model.current_page
+        self.close_menu("page", upload=False)     # the old profile's menu is gone; the upload below shows the new page
         self.runner.cancel_double_clicks()
         if self.runner.timeout_handle is not None:
             self.app.scheduler.cancel(self.runner.timeout_handle)
@@ -961,14 +1083,22 @@ class DisplayPadService(Service):
             return
         name = topic.rsplit(".", 1)[-1]
         if name == "page_switched":
+            self.rings.drop_source("sound")     # the page goes up whole, without rings
+            self._ring_keys.clear()
             self.live.refresh(push=False)
         elif name == "page_cleared" or payload.get("page") == self.model.current_page:
             self.live.refresh()
+        if name != "page_switched":
+            self._countdowns_report()       # a key of any page may have gained or lost one
 
     def _live_key(self, idx, op, kind, value):
         """A timer, stopwatch or counter key was pressed (op "press") or
         double pressed (op "reset"): change its state and draw it at once."""
-        kid = ("dp", self.model.current_page, idx)
+        m = self.menu.current
+        if m is not None and idx in m.slots:
+            kid = ("dpm", m.page, m.key, m.slots[idx])      # an item of the open menu
+        else:
+            kid = ("dp", self.model.current_page, idx)
         states = self.live.states
         (states.press if op == "press" else states.reset)(kid, kind, value)
         self.live.touch(idx)
@@ -1003,6 +1133,23 @@ class DisplayPadService(Service):
         if hub is not None:
             hub.set_shown("dp", shown)
 
+    # "Steam now playing" keys (core/steam_keys.py): the running game.
+
+    def _steam_state(self):
+        hub = self.app.service("steamkeys")
+        return hub.state() if hub is not None else None
+
+    def _steam_shown(self, shown):
+        hub = self.app.service("steamkeys")
+        if hub is not None:
+            hub.set_shown("dp", shown)
+
+    def _steam_event(self, _topic, _payload):
+        if not self.app.scheduler.in_scheduler_thread():
+            self.app.scheduler.call_soon(self._steam_event, _topic, _payload)
+            return
+        self.live.steam_changed()
+
     def _spotify_event(self, _topic, _payload):
         if not self.app.scheduler.in_scheduler_thread():
             self.app.scheduler.call_soon(self._spotify_event, _topic, _payload)
@@ -1015,17 +1162,111 @@ class DisplayPadService(Service):
             return
         self.live.status_changed(payload.get("kind"))
 
+    # Weather and calendar keys, countdowns (core/livekeys): feeds are fetched by
+    # a service of their own, and only while the page on the pad shows them.
+
+    def _feed_data(self, feed_id):
+        hub = self.app.service("livekeys")
+        return hub.data(feed_id) if hub is not None else None
+
+    def _feeds_shown(self, feeds):
+        hub = self.app.service("livekeys")
+        if hub is not None:
+            hub.set_shown("dp", feeds)
+
+    def _feed_event(self, _topic, payload):
+        if not self.app.scheduler.in_scheduler_thread():
+            self.app.scheduler.call_soon(self._feed_event, _topic, payload)
+            return
+        self.live.feeds_changed((payload or {}).get("feed"))
+
+    def _animations_setting(self):
+        st = self.app.service("settings")
+        try:
+            return bool(st.animations()) if st is not None else True
+        except Exception:
+            return True
+
+    def _animations_event(self, _topic, payload):
+        if not self.app.scheduler.in_scheduler_thread():
+            self.app.scheduler.call_soon(self._animations_event, _topic, payload)
+            return
+        self.live.set_animations((payload or {}).get("enabled", True))
+
+    def _animation_gate(self):
+        """May a moving key put a picture on the pad now? Not while the pad is
+        absent, an upload or a GIF runs, a window is mirrored or the lock
+        screen holds it (a menu, the dark pad and Companion's pages never get
+        here: LiveKeys stops its timer for them)."""
+        return bool(self.device_present and not (self.uploading or self.animating)
+                    and self.mirror is None and self.screen_tiles is None)
+
+    def _countdown_event(self, _topic, _payload):
+        if not self.app.scheduler.in_scheduler_thread():
+            self.app.scheduler.call_soon(self._countdown_event, _topic, _payload)
+            return
+        self._countdowns_report()
+
+    def _countdowns_report(self):
+        """Tell the service every countdown key of every page: it fires them
+        at zero, shown or not. Key id "<page>:<key>"."""
+        hub = self.app.service("livekeys")
+        if hub is None:
+            return
+        from core.livekeys import feeds
+        items = {}
+        for page, acts in self.model.page_actions.items():
+            for idx, act in enumerate(acts[:protocol.NUM_KEYS]):
+                if isinstance(act, dict) and act.get("type") == "countdown":
+                    o = feeds.parse_countdown(act.get("action"))
+                    at = feeds.countdown_epoch(o["at"]) if o["at"] else None
+                    if at is not None:
+                        items["%s:%d" % (page, idx)] = {"at": at, "sound": o["sound"]}
+        hub.set_countdowns("dp", items, self._countdown_zero)
+
+    def _countdown_zero(self, key_id):
+        """A countdown key reached zero (on the scheduler): run the steps of
+        its "also on press" chain, once, and draw the key at once when its
+        page is shown (it flashes)."""
+        try:
+            page, idx = (int(x) for x in key_id.split(":"))
+            act = self.model.page_actions[page][idx]
+        except (ValueError, KeyError, IndexError):
+            return
+        from core.livekeys import zero
+        steps = zero.steps_of(act, ZERO_SKIP)
+        zero.run_steps(self.app.scheduler, steps, lambda t, v: self._dispatcher().run(
+            t, v, owner="displaypad",
+            on_error=lambda _m, i=idx, p=page: self.app.scheduler.call_soon(self._zero_failed, p, i)))
+        if page == self.model.current_page:
+            self.live.touch(idx)
+
+    def _zero_failed(self, page, idx):
+        if page == self.model.current_page:
+            self._flash_error(idx)
+
     def _push_live_frame(self, idx, img, send):
         """LiveKeys filed a new picture for key `idx`: tell the interfaces
         and, unless the page is about to go up whole, queue it for the pad
         the way a widget's frame is queued (push_plugin_image)."""
-        self.publish("key_frame", idx=idx)
-        if not send or self.screen_tiles is not None:
-            return
+        if not self.live.ticking:            # a frame of a moving key: the file did not change
+            self.publish("key_frame", idx=idx)
+        if not send or self.screen_tiles is not None or self.mirror is not None:
+            return          # the mirror owns the panel: the page upload after it sends the frames
         if not (self.device_present or self.animating or self.uploading):
             return
         self.upload_queue.put((idx, dpi.pil_to_bgr(img, self.rotation), None,
-                               self.model.current_page))
+                               self._frame_tag()))
+
+    def _frame_tag(self):
+        """What a queued frame is stamped with: the page it was drawn for, or
+        ("menu", page, serial) while a menu is open. The workers send only
+        frames of the tag now current, so nothing of the page paints over a
+        menu and nothing of a menu over the page after it."""
+        m = self.menu.current
+        if m is not None:
+            return ("menu", m.page, m.serial)
+        return self.model.current_page
 
     # ── Pages given to Bitfocus Companion (core/companion) ────────────────────
     # Companion draws every key of such a page and hears every press and
@@ -1086,6 +1327,7 @@ class DisplayPadService(Service):
         Companion came or went: the page goes up again, whole."""
         if not self._running:
             return
+        self.close_menu("given", upload=False)      # the page goes up whole below
         page = self.model.current_page
         if self._leave_handle is not None:
             self.app.scheduler.cancel(self._leave_handle)
@@ -1141,44 +1383,188 @@ class DisplayPadService(Service):
     def _flash_error(self, idx):
         """The HTTP request or MQTT publish of key `idx` failed: a red tile
         for FLASH_MS, then the key's own picture again. Runs on the scheduler."""
-        page = self.model.current_page
+        tag = self._frame_tag()
         self.publish("key_error", idx=idx)
         if self.screen_tiles is not None or not (0 <= idx < protocol.NUM_KEYS):
             return
-        self._flashing.add(idx)
-        self._push_live_frame(idx, render_error_key(), True)
-        self.app.scheduler.call_later(self.FLASH_MS, self._unflash, idx, page)
+        m = self.menu.current
+        if m is not None and idx != m.key and idx not in m.slots:
+            return              # a dark key under the menu
+        self._show_flash_tile(idx, render_error_key())
+        self.app.scheduler.call_later(self.FLASH_MS, self._unflash, idx, tag)
 
-    def _unflash(self, idx, page):
+    # ── Notification keys (core/notify_keys.py) ───────────────────────────────
+
+    NOTIFY_BLINK_MS = 500
+    NOTIFY_MAX_MS = 60000
+
+    def notify_key(self, idx, page, look, ms):
+        """A notification rule shows something on key `idx` for `ms`:
+        look {"color": "#rrggbb"} blinks a full tile of that colour and the
+        key's own picture, NOTIFY_BLINK_MS each; look {"image": PIL image}
+        shows it scaled to the tile. `page` is a page's name, "" for the page
+        on the pad: a named page that is not on the pad shows nothing. False
+        when nothing was shown (a key outside 0..11, the lock screen, a page
+        given to Companion, an open menu, the pad mirror). Any thread. A newer call for the
+        same key replaces the running one."""
+        return bool(self._on_scheduler(self._notify_key, idx, page, look, ms))
+
+    def _notify_key(self, idx, page, look, ms):
+        from PIL import Image
+        from core import notify_keys
+        if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < protocol.NUM_KEYS:
+            return False
+        if self.screen_tiles is not None or self.given_page() or self.menu.is_open or self.mirror is not None:
+            return False        # the lock screen, Companion, a menu and the pad mirror own the keys
+        if page:
+            want = self.model.page_id_by_name(page)
+            if want is None or want != self.model.current_page:
+                return False
+        try:
+            ms = max(self.NOTIFY_BLINK_MS, min(int(ms), self.NOTIFY_MAX_MS))
+        except (TypeError, ValueError):
+            return False
+        look = look if isinstance(look, dict) else {}
+        color = notify_keys.rgb_of(look.get("color"))
+        image = look.get("image")
+        if color is None and image is None:
+            return False
+        self._notify_stop(idx)
+        tile = (Image.new("RGB", (protocol.ICON_SIZE, protocol.ICON_SIZE), color) if image is None
+                else notify_keys.tile_image(image, protocol.ICON_SIZE))
+        run = {"tag": self._frame_tag(), "ms": ms, "tile": tile, "blink": image is None, "handle": None}
+        self._notify_runs[idx] = run
+        self._flashing.add(idx)
+        payload = {"page": self.model.current_page, "idx": idx, "ms": ms}
+        if image is None:
+            payload["color"] = look["color"]
+        else:
+            payload["image"] = notify_keys.data_url(tile)
+        self.publish("key_flash", **payload)
+        self._notify_step(idx, run, 0)
+        return True
+
+    def _notify_stop(self, idx):
+        run = self._notify_runs.pop(idx, None)
+        if run is not None and run["handle"] is not None:
+            self.app.scheduler.cancel(run["handle"])
+
+    def _notify_step(self, idx, run, elapsed):
+        if self._notify_runs.get(idx) is not run:
+            return              # replaced by a newer one
+        gone = (self._frame_tag() != run["tag"] or self.screen_tiles is not None
+                or self.given_page() or self.menu.is_open)
+        if elapsed >= run["ms"] or gone:
+            self._notify_runs.pop(idx, None)
+            if gone:
+                self.app.scheduler.call_later(self.FLASH_MS, self._flashing.discard, idx)
+            else:
+                self._unflash(idx, run["tag"])      # the key's own picture again
+            return
+        if run["blink"] and (elapsed // self.NOTIFY_BLINK_MS) % 2 == 1:
+            self._send_own_key(idx)
+        else:
+            self._show_flash_tile(idx, run["tile"])
+        wait = min(self.NOTIFY_BLINK_MS if run["blink"] else run["ms"], run["ms"] - elapsed)
+        run["handle"] = self.app.scheduler.call_later(wait, self._notify_step, idx, run, elapsed + wait)
+
+    def notify_page(self, page, back_s):
+        """A notification rule opens the page named `page`, and with
+        back_s > 0 goes back to the page it came from after that many
+        seconds, but only if the pad still shows that page then. False for a
+        page that is not there, or while the pad mirror shows. Any thread."""
+        return bool(self._on_scheduler(self._notify_page, page, back_s))
+
+    def _notify_page(self, page, back_s):
+        if self.mirror is not None:
+            return False        # the mirror shows over the keys: a page opened under it would be unseen
+        try:
+            target = self.resolve_page(page)
+        except CommandError:
+            return False
+        origin = self.model.current_page
+        if target == origin:
+            return True
+        self.switch_page(target)
+        try:
+            back_s = int(back_s)
+        except (TypeError, ValueError):
+            back_s = 0
+        if back_s > 0:
+            self.app.scheduler.call_later(back_s * 1000, self._notify_back, target, origin)
+        return True
+
+    def _notify_back(self, target, origin):
+        if self.model.current_page == target and origin in self.model.all_page_ids():
+            self.switch_page(origin)
+
+    def _show_flash_tile(self, idx, img):
+        """The one-key path a flash uses: the key may be written until it is
+        put back, and the tile is queued like a live frame."""
+        self._flashing.add(idx)
+        self._push_live_frame(idx, img, True)
+
+    def _unflash(self, idx, tag):
         # the key stays allowed through the drain until its own picture is queued
         self.app.scheduler.call_later(self.FLASH_MS, self._flashing.discard, idx)
-        if self.model.current_page != page or self.screen_tiles is not None:
+        if self._frame_tag() != tag:
+            return              # the page or the menu was left: its upload restores the key
+        if isinstance(tag, tuple):
+            self._send_menu_key(idx)
             return
-        if idx in self.live.specs:
-            self.live.last.pop(idx, None)       # draw it again even if unchanged
-            self.live.refresh()
+        self._send_own_key(idx)
+
+    def _send_menu_key(self, idx):
+        """Put key `idx` of the open menu back to its tile (or live frame)."""
+        m = self.menu.current
+        if m is None or not self.device_present:
             return
-        if self.animating:
-            self.start_upload()                 # a GIF: the page goes up whole
+        path = (self.menu_tiles or {}).get(idx) or self.live.overlay_images.get(str(idx))
+        if not path or not os.path.exists(path):
             return
         try:
-            bgr = self.model.still_bgr(idx, self.rotation)
+            bgr = dpi.image_to_bgr(path, self.rotation)
         except Exception as e:
-            print(f"[DisplayPad] key {idx + 1}: cannot draw it again ({e})", flush=True)
+            print(f"[DisplayPad] menu key {idx + 1}: cannot draw it ({e})", flush=True)
             return
-        if self.device_present or self.uploading:
-            self.upload_queue.put((idx, bgr, None, page))
+        self.upload_queue.put((idx, bgr, None, self._frame_tag()))
+
+    # ── The progress ring of a playing sound (core/sound_keys.py) ─────────────
+    # Sound and step list share one ring per key (core/key_ring.py): the
+    # sound's progress shows while it plays, the list's ring is back after.
+
+    def _sounds_event(self, _topic, payload):
+        files = dict((payload or {}).get("files") or {})
+        self.app.scheduler.call_soon(self._sound_progress, files)
+
+    def _sound_progress(self, files):
+        """`sounds.playing` {file: fraction | None}: the sound's ring on every
+        sound key of the page on the pad whose file plays, off again when it
+        ends. Scheduler thread. The interfaces always hear it."""
+        from core import sound_keys
+        want = {}
+        for idx in range(NUM_KEYS):
+            try:
+                f = sound_keys.key_file(self.model.get_action_dict(idx))
+            except Exception:
+                f = None
+            if f is not None and f in files:
+                want[idx] = f
+        for idx, f in want.items():
+            self._ring_update(idx, "sound", True, files[f])
+        for idx in [i for i in self.rings.keys_of("sound") if i not in want]:
+            self._ring_update(idx, "sound", False, None)
 
     OWN_FRAME_MS = 2000
 
-    def _toggle_shown(self, idx):
-        """Toggle key `idx` of the page on the pad flipped (ActionRunner):
-        the picture of its new state goes up, that key alone (the way a red
-        tile is put back), and the interfaces hear of the key's new state."""
+    def _send_own_key(self, idx):
+        """Put key `idx` of the page on the pad back to its own picture, that
+        key alone: a live key draws itself again, a GIF sends the page whole,
+        a still goes up through the queue. Nothing while the lock screen or
+        Companion holds the pad."""
         page = self.model.current_page
-        self.publish("key_changed", page=page, idx=idx, origin="toggle")
-        if self.screen_tiles is not None or self.given_page():
-            return              # the lock screen or Companion holds the pad
+        if self.screen_tiles is not None or self.given_page() or self.menu.is_open:
+            return              # the menu's close puts the page back whole
         if idx in self.live.specs:
             self.live.last.pop(idx, None)       # a live key draws itself
             self.live.refresh()
@@ -1205,7 +1591,275 @@ class DisplayPadService(Service):
                 self.OWN_FRAME_MS, self._own_frames.pop, idx, None)
             self.upload_queue.put((idx, bgr, None, page))
 
+    def _state_shown(self, idx):
+        """Key `idx` of the page on the pad moved to another state
+        (ActionRunner, a command, a set_state action): the picture of its new
+        state goes up, that key alone, and the interfaces hear of it."""
+        page = self.model.current_page
+        sts = self.model.get_states(idx) or []
+        self.publish("key_changed", page=page, idx=idx, origin="toggle")
+        self.publish("key_state", page=page, idx=idx,
+                     state=self.model.current_state(idx), count=len(sts))
+        self._send_own_key(idx)
+        if self.rings.effective(idx) is not None:
+            self._draw_ring(idx, page)      # the ring goes back over the new picture
+        elif any(r.run_key == idx and r.total_ms > 0 for r in self.runner.steps.active()):
+            # the list started by this press: its ring starts over the new picture
+            self._run_progress(idx, idx, 0.0)
+
+    # ── The one ring on a key: a running step list or a playing sound ─────────
+
+    def _run_progress(self, run_key, idx, fraction):
+        """A step list of a page key moved on (fraction 0..1) or ended
+        (None). Keys of a menu (Part D) have run keys that are not ints."""
+        if not isinstance(run_key, int) or isinstance(run_key, bool):
+            return
+        self._ring_update(idx, "steps", fraction is not None, fraction)
+
+    def _ring_update(self, idx, source, active, fraction):
+        """A source moved its ring on key `idx` of the page on the pad: tell
+        the interfaces what shows now (displaypad.key_progress) and draw it
+        on the pad; nothing when the other source hides the change."""
+        before, after = self.rings.update(idx, source, active, fraction)
+        if before == after:
+            return
+        page = self.model.current_page
+        self.publish("key_progress", page=page, idx=idx,
+                     **ring_payload(after, before[0] if before else source))
+        if after is None:
+            if idx in self._ring_keys:
+                self.app.scheduler.call_soon(self._ring_done, idx, page)
+            return
+        self._draw_ring(idx, page)
+
+    def _draw_ring(self, idx, page):
+        """The ring that shows on key `idx` goes up over its own picture."""
+        ring = self.rings.effective(idx)
+        if ring is None or not 0 <= idx < protocol.NUM_KEYS:
+            return
+        if (idx in self.live.specs or idx in self._flashing or self.screen_tiles is not None
+                or self.menu.is_open or self.model.panel_path or self.animating or idx in self.model.gif_frames
+                or self.given_page()):
+            return
+        if not (self.device_present or self.uploading):
+            return
+        try:
+            bgr = dpi.pil_to_bgr(draw_progress_ring(self.model.still_image(idx), ring[1]),
+                                 self.rotation)
+        except Exception as e:
+            print(f"[DisplayPad] key {idx + 1}: cannot draw the ring ({e})", flush=True)
+            return
+        self._ring_keys.add(idx)
+        self.upload_queue.put((idx, bgr, None, page))
+
+    def _ring_done(self, idx, page):
+        """The ring of key `idx` ended: its own picture comes back (not when
+        the page was left meanwhile, the next page draws itself)."""
+        self.app.scheduler.call_later(self.OWN_FRAME_MS, self._ring_forget, idx)
+        if self.model.current_page == page:
+            self._send_own_key(idx)
+
+    def _ring_forget(self, idx):
+        if self.rings.effective(idx) is None:
+            self._ring_keys.discard(idx)
+
+    def apply_set_state(self, value_json, host_idx):
+        """The runner's set_state action: put the key it names in its state
+        (page and key default to the current page and the key pressed)."""
+        parsed = key_steps.parse_set_state(value_json, self.model.current_page, host_idx)
+        if parsed is None:
+            return
+        page, key, want = parsed
+        try:
+            self._cmd_set_state_now(key, want, page)
+        except (CommandError, ValueError):
+            pass
+
+    def _cmd_set_state_now(self, key, state, page):
+        sts = self.model.get_states(key, page) if 0 <= key < protocol.NUM_KEYS else None
+        if not sts:
+            raise CommandError("set_state: this key has no states", code="no_states")
+        try:
+            n = self.model.set_state(key, state, page)
+        except key_steps.StepError as e:
+            raise CommandError("set_state: %s" % e, code=e.code) from None
+        if page == self.model.current_page:
+            self._state_shown(key)
+        else:
+            self.publish("key_changed", page=page, idx=key, origin="toggle")
+            self.publish("key_state", page=page, idx=key, state=n, count=len(sts))
+        return {"page": page, "key": key, "state": n, "count": len(sts)}
+
+    def _cmd_set_state(self, key, state, page=None):
+        """Put a key with states in state `state` (a number, or "next");
+        {page, key, state, count}. no_states / bad_state when it cannot."""
+        def go():
+            return self._cmd_set_state_now(self._key_arg(key), state, self._page_arg(page))
+        return self._on_scheduler(go)
+
+    # ── Pop-up menus ──────────────────────────────────────────────────────────
+    # A menu key opens up to 11 items on the keys around it (core/key_menu.py).
+    # While one is open the pad shows only its tiles (the upload worker's
+    # "screen" mode) and the live items draw through LiveKeys' overlay mode;
+    # every queued frame carries _frame_tag(), so nothing of the page lands on
+    # the menu and nothing of the menu on the page after it.
+
+    def close_menu(self, reason="key", upload=True):
+        """Close the open menu (True when there was one). `upload` False when
+        the caller sends the page itself right after."""
+        self._menu_upload = upload
+        try:
+            return self.menu.close(reason)
+        finally:
+            self._menu_upload = True
+
+    _menu_upload = True
+
+    def _cmd_close_menu(self):
+        return self._on_scheduler(lambda: {"closed": self.close_menu("key")})
+
+    def _popup_pressed(self, idx):
+        """A key of type popup ran (ActionRunner.popup, on the scheduler):
+        open its menu, or close it when it is the one already open. Not on a
+        page given to Companion or under the lock screen."""
+        if self.screen_tiles is not None or self.given_page():
+            return
+        m = self.menu.current
+        if m is not None and m.page == self.model.current_page and m.key == idx:
+            self.menu.close("key")
+            return
+        cfg = self.model.get_menu(idx)
+        if cfg is None:
+            return
+        self.menu.open(self.model.current_page, idx, cfg, self.model.get_run_options(idx))
+
+    def _item_label(self, item):
+        """The words on an item tile that has none of its own."""
+        t = item.get("type", "none")
+        a = item.get("action", "")
+        tr = self.model.translate
+        try:
+            if t == "media":
+                from core import media_keys
+                return tr(media_keys.label_key(a))
+            if t == "window":
+                from core import window_keys
+                return tr(window_keys.label_key(a))
+            if t == "page":
+                return str(item.get("target") or a or "")[:key_menu.MAX_TEXT]
+            if t == "obs" and a.startswith("scene:"):
+                return a[6:][:key_menu.MAX_TEXT]
+            if t == "pc_info":
+                return tr("dp_pcinfo_" + a)
+            key = label_key(t)
+            return tr(key) if key else t
+        except Exception:
+            return t
+
+    def _menu_opened(self, m):
+        self.runner.cancel_holds()          # a key held down: its release runs now (never lost)
+        self.menu_tiles = menu_tiles.save_tiles(m, FRAME_DIR, self._item_label)
+        specs = {}
+        for idx, n in m.slots.items():
+            spec = key_spec(m.menu["items"][n])
+            if spec is not None:
+                specs[idx] = spec
+        self.live.set_overlay(specs, kid_of=lambda i, m=m: ("dpm", m.page, m.key, m.slots.get(i)))
+        self.live.refresh(push=False)
+        if self.animating:
+            self.stop_animation()
+        self.publish("menu", page=m.page, key=m.key, open=True,
+                     slots={str(k): v for k, v in sorted(m.slots.items())})
+        self.start_upload()
+
+    def _menu_closed(self, m, reason):
+        self.live.set_overlay(None)
+        self.menu_tiles = None
+        self.publish("menu", page=m.page, key=m.key, open=False, reason=reason)
+        if reason == "stop":
+            return
+        self.live.refresh(push=False)       # the page's own live keys again
+        if reason not in self.NO_UPLOAD_REASONS and self._menu_upload:
+            self.start_upload()
+        # A ring that ran under the menu (nothing was drawn meanwhile) goes up again once the page is back.
+        self.app.scheduler.call_later(600, self._rings_again, m.page)
+
+    def _rings_again(self, page):
+        if self.menu.is_open or page != self.model.current_page:
+            return
+        for idx in range(NUM_KEYS):
+            if self.rings.effective(idx) is not None:
+                self._draw_ring(idx, page)
+
+    @staticmethod
+    def _menu_defaults(step, m):
+        """A set_key or set_state step of a menu item names the key it works on
+        by default as the menu key's, not as the key under the item's slot."""
+        if step.get("type") not in ("set_key", "set_state") or not step.get("action"):
+            return step
+        try:
+            d = json.loads(step["action"])
+        except ValueError:
+            return step
+        if not isinstance(d, dict):
+            return step
+        d.setdefault("page", m.page)
+        d.setdefault("key", m.key)
+        return dict(step, action=json.dumps(d))
+
+    def _menu_item(self, m, idx, n, item):
+        """An item of the open menu was pressed: run its steps. A page step
+        that runs at once closes the menu without sending the old page
+        first."""
+        steps = [self._menu_defaults(st, m) for st in key_steps.steps_of(item)]
+        if key_steps.total_delay_ms(steps) == 0:
+            for st in steps:
+                if st.get("type") == "back":
+                    target = 0
+                elif st.get("type") == "page":
+                    target = self.model.page_target(st, idx)
+                else:
+                    continue
+                if target != self.model.current_page:
+                    self.close_menu("page", upload=False)
+                break
+        self.runner.run_steps(("menu", idx), idx, steps, m.opts)
+
+    def _menu_view(self, page):
+        """The open menu as `displaypad.keys` tells it, for the page it is on."""
+        m = self.menu.current
+        if m is None or m.page != page:
+            return None
+        slots = {}
+        for idx, n in sorted(m.slots.items()):
+            item = m.menu["items"][n]
+            shown = (self.menu_tiles or {}).get(idx) or self.live.overlay_images.get(str(idx))
+            slots[str(idx)] = {"item": n, "type": item.get("type"), "text": item.get("text", ""),
+                               "shown": shown, "live": idx in self.live.specs}
+        return {"key": m.key, "slots": slots}
+
+    def _cmd_menu_templates(self):
+        """The menus an editor can start from ({id, label, available, menu})."""
+        outputs, scenes = [], []
+        try:                 # pactl or the audio API: not on the scheduler
+            got = self.app.call("audiokeys.outputs")
+            if got.get("available"):
+                outputs = [o for o in got.get("outputs", []) if isinstance(o, dict) and o.get("id")]
+        except Exception:
+            pass
+        obs = self.app.service("obs")
+        if obs is not None and getattr(obs, "connected", False):
+            scenes = [str(x) for x in (getattr(obs, "scenes", []) or [])]
+
+        def run():
+            return {"templates": key_menu.templates(
+                pc_names=self.live.pc_info_names(), outputs=outputs, scenes=scenes,
+                translate=self.model.translate, icon=dplib.template_icon)}
+        return self._on_scheduler(run)
+
     def _power_dark(self, dark):
+        if dark:
+            self.close_menu("dark")
         self._write_brightness(self._shown_brightness())
 
     def _power_screen(self, picture):
@@ -1215,6 +1869,7 @@ class DisplayPadService(Service):
                 self.screen_tiles = None
                 self.start_upload()
             return
+        self.close_menu("lock")
         tiles = {}
         try:
             for idx, tile in enumerate(split_screen(picture)):
@@ -1445,6 +2100,9 @@ class DisplayPadService(Service):
         if self.screen_tiles is not None:
             self._start_screen_upload(_retry)
             return
+        if self.menu.is_open:
+            self._start_menu_upload(_retry)
+            return
         if self.given_page():
             self._fill_given_page()
         owned = self.model.plugin_key_slots()
@@ -1453,7 +2111,7 @@ class DisplayPadService(Service):
         assigned = self.model.upload_set()
         panel = self.saver_path or self.model.panel_path
         _dbg(f"[DBG upload] page={self.model.current_page} uploading assigned={assigned}")
-        if not assigned and not panel:
+        if not assigned and not panel and self.mirror is None:
             if self.device_present:
                 # No images to show — but the pad may still be holding stale
                 # frames in its own memory (e.g. a plugin icon whose action was
@@ -1478,7 +2136,7 @@ class DisplayPadService(Service):
         except ValueError:
             self.min_frame_ms = 50
 
-        has_gifs = (any(k in self.model.gif_frames for k in assigned)
+        has_gifs = (self.mirror is not None or any(k in self.model.gif_frames for k in assigned)
                     or bool(panel and self._is_animated(panel)))
         if has_gifs:
             self.animating = True
@@ -1507,6 +2165,20 @@ class DisplayPadService(Service):
             target=self._worker, args=(tiles, _retry, True), daemon=True)
         self.anim_thread.start()
 
+    def _start_menu_upload(self, _retry=0):
+        """The open menu's tiles (the close tile, the items' pictures, the live
+        items' frames) to the pad by the upload worker in its "screen" mode:
+        the keys without an item go dark, no GIF runs, no key text is drawn."""
+        tiles = dict(self.menu_tiles or {})
+        for k, p in self.live.overlay_images.items():
+            tiles[int(k)] = p
+        tiles = {k: p for k, p in tiles.items() if os.path.exists(p)}
+        self.uploading = True
+        self.publish("upload_started")
+        self.anim_thread = threading.Thread(
+            target=self._worker, args=(tiles, _retry, True), daemon=True)
+        self.anim_thread.start()
+
     def stop_animation(self):
         self.anim_stop.set()
 
@@ -1520,6 +2192,12 @@ class DisplayPadService(Service):
             return
         if self.given_page():
             self._given_press(idx, remote)
+            return
+        if self.menu.is_open:
+            # The menu has the pad: the press is an item's, the menu key's or a dark key's,
+            # never the page key under it (a phone's too, its view may still show the page).
+            self.runner.note_keypress()
+            self.menu.press(idx)
             return
         # A phone reports no release: its press is a tap (hold, repeat and
         # release cannot wait for one).
@@ -1585,6 +2263,12 @@ class DisplayPadService(Service):
             # A fullscreen page is one write to the whole panel, the gaps
             # between the keys included; a page without one blanks the panel
             # first if the last page left a picture there.
+            # The order: lock screen (screen), then the mirror, then the screensaver,
+            # a fullscreen picture or GIF, the keys.
+            if self.mirror is not None and not screen:
+                self._run_mirror(usb_dev, hid_dev)
+                self.app.scheduler.call_soon(self._finish, True, "", threading.current_thread())
+                return
             panel_path = None if screen else (self.saver_path or self.model.panel_path)
             if panel_path:
                 self._run_panel(usb_dev, hid_dev, panel_path, rot)
@@ -1615,13 +2299,13 @@ class DisplayPadService(Service):
                 if k in gif_frames:
                     continue
                 if v is None:
-                    txt = self.model.key_text(self.model.current_page, k)
+                    txt = None if screen else self.model.key_text(self.model.current_page, k)
                     if txt:     # no picture, but text: a black tile with it
                         static[k] = dpi.rotate_bgr(dpi.blank_bgr_with_text(txt), rot)
                     continue
                 try:
                     static[k] = dpi.image_to_bgr(
-                        v, rot, self.model.key_text(self.model.current_page, k))
+                        v, rot, None if screen else self.model.key_text(self.model.current_page, k))
                 except Exception as e:
                     print(f"[DisplayPad] key {k + 1}: cannot read {v!r} ({e})")
             animated = {k: gif_frames[k] for k in assigned if k in gif_frames}
@@ -1693,8 +2377,8 @@ class DisplayPadService(Service):
                             qi, bgr, new_frames, qpage = self.upload_queue.get_nowait()
                         except queue.Empty:
                             break
-                        if qpage is not None and qpage != self.model.current_page:
-                            continue   # drawn for a page we already left (#70)
+                        if qpage is not None and qpage != self._frame_tag():
+                            continue   # drawn for a page we already left (#70), or under a menu
                         if bgr is None and not new_frames:
                             # a wake-up for the areas: written here, between GIF frames
                             for rect, abgr in self._areas_to_write(self.model.plugin_key_slots()):
@@ -1703,7 +2387,7 @@ class DisplayPadService(Service):
                             continue
                         _allowed = self.model.plugin_key_slots()
                         if (not new_frames and _allowed is not None
-                                and qi not in _allowed):
+                                and qi not in _allowed and not isinstance(qpage, tuple)):
                             continue   # not a key any plugin owns here (#69)
                         if new_frames:
                             animated[qi] = new_frames
@@ -1748,6 +2432,78 @@ class DisplayPadService(Service):
         finally:
             self.transport.close_interfaces(usb_dev, hid_dev)
             self.usb_lock.release()
+
+    def set_mirror(self, feed, fps=10):
+        """Show `feed` (a core.mirror.frames.LatestFrame of composed panel
+        frames) across the keys, or None to stop. Any thread; the change is
+        made on the scheduler: a running animation stops, the auto-off and the
+        screensaver are held, and the page upload (or the mirror worker) starts."""
+        self.app.scheduler.call_soon(self._apply_mirror, feed, fps)
+
+    def _apply_mirror(self, feed, fps):
+        self.mirror = feed
+        try:
+            self.mirror_fps = max(1, min(10, int(fps)))
+        except (TypeError, ValueError):
+            self.mirror_fps = 10
+        self.power.set_hold(feed is not None)
+        self.publish("mirror", on=feed is not None)
+        if self.animating:
+            self.stop_animation()
+        self.start_upload()
+
+    def _run_mirror(self, usb_dev, hid_dev):
+        """Write the mirror's frames until the animation is stopped or the
+        mirror cleared: at most one write per 1 / fps, only the rectangles that
+        changed, nothing while the pad is dark. Keys are read every
+        MIRROR_POLL_MS even when nothing changes, so presses run their keys'
+        actions as usual. The frames are composed and turned already."""
+        shown = None
+        seq = 0
+        last = 0.0
+        edges = protocol.KeyEdgeDecoder(keep_short=True)
+        events = []
+        self.panel_shown = True         # the gaps hold the mirror: the next page blanks them
+        self.publish("animating", count=NUM_KEYS)
+        while not self.anim_stop.is_set():
+            feed = self.mirror
+            if feed is None:
+                break
+            due = last + 1.0 / max(1, self.mirror_fps) - time.monotonic()
+            if due <= 0 and not self.power.dark:
+                n, frame = feed.get()
+                if frame is not None and n != seq:
+                    rects = panel_anim.plan(shown, frame)
+                    for rect in rects:
+                        self.transport.upload_panel(usb_dev, hid_dev, *rect,
+                                                    panel_anim.rect_bgr(frame, rect), events)
+                    if shown is None:
+                        shown = frame.copy()
+                    else:
+                        panel_anim.apply(shown, frame, rects)
+                    seq = n
+                    last = time.monotonic()
+                    for evt in events:
+                        downs = edges.feed(evt)
+                        for ki in downs:
+                            self.app.scheduler.call_soon(self._key_pressed, ki)
+                        self._track_keys(evt, downs)
+                    events.clear()
+                    self._write_pending_brightness(hid_dev)
+                    continue
+            t0 = time.monotonic()
+            try:
+                data = hid_dev.read(64, timeout=self.MIRROR_POLL_MS)
+            except Exception:
+                data = []
+            if protocol.is_key_packet(data):
+                data = list(data)
+                downs = edges.feed(data)
+                for ki in downs:
+                    self.app.scheduler.call_soon(self._key_pressed, ki)
+                self._track_keys(data, downs)
+            elif time.monotonic() - t0 < 0.01:
+                self.anim_stop.wait(timeout=0.01)       # a read that does not wait: do not spin
 
     def _run_panel(self, usb_dev, hid_dev, path, rot):
         """Write a fullscreen picture to the panel; a GIF goes on until the
@@ -1961,6 +2717,11 @@ class DisplayPadService(Service):
         self.app.scheduler.call_later(2500, self.start_upload)
 
     def _on_device_disconnected(self):
+        self.close_menu("gone")
+        if self.mirror is not None:
+            self.mirror = None
+            self.power.set_hold(False)
+            self.publish("mirror_ended", reason="pad_gone")
         self.publish("device_disconnected", busy=self.busy)
 
     # ── Widget frames ─────────────────────────────────────────────────────────
@@ -2027,6 +2788,8 @@ class DisplayPadService(Service):
         are all plugin keys there; they are clean after this."""
         page = self.model.current_page
         out = []
+        if self.menu.is_open:
+            return out          # nothing paints over a menu; the page's areas go up again after it
         with self._area_lock:
             for key in sorted(self.area_dirty):
                 if key[0] != page:
@@ -2074,6 +2837,8 @@ class DisplayPadService(Service):
         self.model.mark_plugin_frame(key_index)
         self.publish("key_frame", idx=key_index)
         _dbg(f"[DBG push_plugin_image] key={key_index} current_page={self.model.current_page}")
+        if self.mirror is not None:
+            return      # the mirror owns the panel: nothing piles up behind it (the page upload sends the frame)
         bgr_bytes = dpi.pil_to_bgr(pil_image, self.rotation)
 
         # Don't accumulate frames for a device that nobody will drain (absent
@@ -2270,12 +3035,14 @@ class DisplayPadService(Service):
                     break
             if self.screen_tiles is not None:
                 continue   # the lock screen holds the pad; the page comes back whole
+            if self.menu.is_open and page != self._frame_tag():
+                continue   # a menu holds the pad: only its own frames go up
             if frames:
                 # A GIF arrived -- hand it back and let start_upload handle it.
                 self.upload_queue.put((ki, bgr, frames, page))
                 self.app.scheduler.call_soon(self._restart_for_gif)
                 break
-            if page is not None and page != self.model.current_page:
+            if page is not None and page != self._frame_tag():
                 # Drawn for a page that is no longer on the device (#69/#70).
                 _dbg(f"[DBG drain] dropping stale frame for key {ki} "
                      f"(page {page}, now {self.model.current_page})")
@@ -2283,7 +3050,8 @@ class DisplayPadService(Service):
             if bgr is None:
                 continue   # a wake-up for the areas (push_area), written below
             if (allowed is not None and ki not in allowed and ki not in self._flashing
-                    and ki not in self._own_frames):
+                    and ki not in self._own_frames and ki not in self._ring_keys
+                    and not isinstance(page, tuple)):
                 _dbg(f"[DBG drain] dropping frame for key {ki}: no plugin "
                      f"action on it on page {self.model.current_page}")
                 continue
@@ -2333,20 +3101,25 @@ class DisplayPadService(Service):
 
     # ── Pages: switching ──────────────────────────────────────────────────────
 
-    def _runner_switch(self, page, show_hints):
-        self.switch_page(page, show_hints=show_hints)
+    def _runner_switch(self, page, show_hints, origin=None):
+        self.switch_page(page, show_hints=show_hints, origin=origin)
 
     def _runner_set_key(self, action_json, idx):
         self.apply_set_key(action_json, idx)
 
-    def switch_page(self, page_num, show_hints=False, _retry=0):
+    def switch_page(self, page_num, show_hints=False, _retry=0, origin=None):
         """Put page `page_num` on the pad.
 
         `show_hints` is for a switch somebody made, a key on the pad, the tray
         or a script, as opposed to one the application made (a timeout, the
         editor following its tabs). Only those bring up the page's box (#93).
+        `origin` ("timeout", "editor") goes out with page_switched: the editor
+        stays on the page it shows when the pad went there by itself (#126).
         """
+        # A menu does not outlive its page; a switch to the page already on the
+        # pad closes it with an upload, so the page comes back.
         if page_num == self.model.current_page:
+            self.close_menu("edited")
             if show_hints:
                 self.show_hints(page_num)   # asked for again: show it again
             return
@@ -2354,7 +3127,7 @@ class DisplayPadService(Service):
         # because uploading may also be True during animation)
         if self.animating:
             self.stop_animation()
-            self.app.scheduler.call_later(500, self.switch_page, page_num, show_hints)
+            self.app.scheduler.call_later(500, self.switch_page, page_num, show_hints, 0, origin)
             return
         # A plugin image upload (System Monitor / Clock push ~1/s) may hold the
         # device. Don't silently drop the switch — that left the panel/device on
@@ -2375,7 +3148,7 @@ class DisplayPadService(Service):
         if self.uploading:
             if _retry < 40:  # ~6s worst case at 150ms
                 self.app.scheduler.call_later(
-                    150, self.switch_page, page_num, show_hints, _retry + 1)
+                    150, self.switch_page, page_num, show_hints, _retry + 1, origin)
             return
         # NOTE: page_switch_waiting stays True here — it is NOT cleared yet.
         # Clearing it as soon as this guard passes left a window (until the
@@ -2387,6 +3160,9 @@ class DisplayPadService(Service):
         # _finish() (reached by every _worker() upload, including the "nothing
         # assigned" blank-out case) or immediately below if this switch has
         # nothing to upload at all.
+        # Only now that the switch is going ahead: a switch that waits (or gives up) leaves the
+        # menu on the pad, where presses still go to the menu.
+        self.close_menu("page", upload=False)
         self.runner.cancel_double_clicks()
 
         old_page = self.model.current_page
@@ -2410,8 +3186,9 @@ class DisplayPadService(Service):
         # Load new page: its map, nav icons, blanks, GIFs, fullscreen GIF.
         self.model.load_page(page_num)
         _dbg(f"[DBG switch] loaded images for page {page_num} = {self.model.images}")
+        extra = {"origin": origin} if origin else {}
         self.publish("page_switched", page=page_num, prev=old_page,
-                     show_hints=bool(show_hints))
+                     show_hints=bool(show_hints), **extra)
 
         # Re-upload to device — set flag immediately to block key listener
         if self.model.images or self.model.gif_frames:
@@ -2509,16 +3286,23 @@ class DisplayPadService(Service):
 
     def save_page_action(self, page, idx, btype, action, extra=None,
                          target=None, icon=None, double=None, origin=None,
-                         hold=None, release=None, repeat=None, toggle=None):
+                         hold=None, release=None, repeat=None, toggle=None,
+                         states=None, run=None, keep_run=False, menu=None):
         """Save one key's action (PageModel.save_page_action says what each
         argument does), send the page on the pad again if it was that page,
-        and bring its widget services in line. Returns the SaveResult."""
+        and bring its widget services in line. A step list of that key that
+        still runs stops, unless a set_key step of a list wrote it (a list
+        that rewrites its own key goes on). Returns the SaveResult."""
+        if page == self.model.current_page:
+            self.close_menu("edited", upload=False)     # the upload below shows the page
+            if not keep_run:
+                self.runner.cancel_run(idx)
         res = self.model.save_page_action(page, idx, btype, action, extra,
                                           target=target, icon=icon, double=double,
                                           hold=hold, release=release, repeat=repeat,
-                                          toggle=toggle)
-        if res.current and toggle is not None:
-            self.model.refresh_key_frames(idx)   # a toggle key's picture may be another now
+                                          toggle=toggle, states=states, run=run, menu=menu)
+        if res.current and (toggle is not None or states is not None):
+            self.model.refresh_key_frames(idx)   # a key's picture may be another now
         # Only the visible page drives the device upload. A label drawn for a
         # key of a sub-page on the pad asks for one of its own, as it did.
         # Booked even while an upload or a GIF runs: its worker read the
@@ -2536,6 +3320,10 @@ class DisplayPadService(Service):
         def run():
             p = self._page_arg(page)
             ka, kb = self._key_arg(a), self._key_arg(b)
+            if p == self.model.current_page:
+                self.close_menu("edited", upload=False)
+                self.runner.cancel_run(ka)
+                self.runner.cancel_run(kb)
             res = self.model.swap_keys(p, ka, kb)
             if res.current:
                 self.app.scheduler.call_later(200, self.start_upload)
@@ -2551,11 +3339,13 @@ class DisplayPadService(Service):
         if parsed is None:
             return
         page, key, btype, action = parsed
-        self.save_page_action(page, key, btype, action)
+        # a list that rewrites its own key goes on; any other key it names stops its list
+        self.save_page_action(page, key, btype, action, keep_run=(key == host_idx))
 
     def set_button_image(self, key_index, path):
         """Give a key of the page on the pad a picture or a GIF, store it and
         send it. Returns the GIF's frames, or None."""
+        self.close_menu("edited", upload=False)
         frames = self.model.set_button_image(key_index, path)
         if self.animating:
             try:
@@ -2579,6 +3369,7 @@ class DisplayPadService(Service):
         model = self.model
         model.set_key_text(page, idx, cfg)
         if page == model.current_page:
+            self.close_menu("edited", upload=False)
             frames = model.refresh_key_frames(idx)
             if self.animating:
                 try:
@@ -2649,6 +3440,10 @@ class DisplayPadService(Service):
         "keypress": {"kind": "text", "hint_key": "dp_keypress_hint"},
         "text": {"kind": "text", "hint_key": "action_type_text_hint"},
         "set_key": {"kind": "text", "hint_key": "action_type_set_key_hint"},
+        # Puts a key in a state: {"page"?, "key"?, "state": N | "next"}.
+        "set_state": {"kind": "set_state"},
+        # Opens a menu: its items are not the value, the editor draws them (menu).
+        "popup": {"kind": "none"},
         # Live keys (live.py): a clock's options, PC info's number.
         "clock": {"kind": "clock"},
         "pc_info": {"kind": "select"},
@@ -2667,6 +3462,10 @@ class DisplayPadService(Service):
         "profile": {"kind": "profile", "hint_key": "action_type_profile_hint"},
         # Spotify (core/spotify_keys.py): the value is JSON too.
         "spotify": {"kind": "spotify", "hint_key": "action_type_spotify_hint"},
+        # Discord (core/discord_keys.py): the value is JSON too.
+        "discord": {"kind": "discord", "hint_key": "action_type_discord_hint"},
+        # Steam (core/steam_keys.py): the value is JSON too.
+        "steam": {"kind": "steam", "hint_key": "action_type_steam_hint"},
         # OpenRGB (core/openrgb/keys.py): the value is JSON too.
         "openrgb": {"kind": "openrgb", "hint_key": "action_type_openrgb_hint"},
         # Scene (core/scene_keys.py): the value is JSON too.
@@ -2675,6 +3474,15 @@ class DisplayPadService(Service):
         "audio_output": {"kind": "audio_output", "hint_key": "action_type_audio_output_hint"},
         # Media (core/media_keys.py): picked from a list.
         "media": {"kind": "select", "hint_key": "action_type_media_hint"},
+        # Window (core/window_keys.py): picked from a list, each op greyed with its reason.
+        "window": {"kind": "window", "hint_key": "action_type_window_hint"},
+        # Sound (core/sound_keys.py): the value is JSON, the editor draws the fields.
+        "sound": {"kind": "sound", "hint_key": "action_type_sound_hint"},
+        "sound_stop": {"kind": "sound_stop"},
+        # Live keys of core/livekeys: JSON values, the editor draws the fields.
+        "weather": {"kind": "weather", "hint_key": "action_type_weather_hint"},
+        "calendar": {"kind": "calendar", "hint_key": "action_type_calendar_hint"},
+        "countdown": {"kind": "countdown", "hint_key": "action_type_countdown_hint"},
     }
 
     def _plugin_manager(self):
@@ -2703,6 +3511,9 @@ class DisplayPadService(Service):
         if type_id == "media":
             from core import media_keys
             return media_keys.options(self.model.translate)
+        if type_id == "window":
+            from core import window_keys
+            return window_keys.options(self.model.translate)
         if type_id == "pc_info":
             return [{"value": n, "label": self.model.translate("dp_pcinfo_" + n)}
                     for n in self.live.pc_info_names()]
@@ -2714,8 +3525,12 @@ class DisplayPadService(Service):
 
     def action_types(self):
         """Every action a key can have, in menu order, for an editor:
-        {types: [{id, label_key, label, kind, plugin, options?, hint_key?,
-        browse?, editable?}], secondary: [ids], double: [ids]}.
+        {types: [{id, label_key, label, kind, plugin, options?, form?, hint_key?,
+        browse?, editable?}], secondary: [ids], double: [ids], off: [...],
+        legacy: [...]}. A plugin type with a value form has kind "pform" and
+        the sanitised `form` (core/plugin_forms.py); `legacy` lists the
+        plugin's old types, built like the others but kept out of `types`:
+        an editor offers one only on a key that already has it.
 
         `label_key` is the translation key of a built-in type (None for OBS
         and for the plugins' types, whose `label` is their own name); `label`
@@ -2737,7 +3552,7 @@ class DisplayPadService(Service):
         translate = self.model.translate
         out = []
         off = []
-        for tid, label in action_type_entries(translate, plugin_labels):
+        for tid, label in action_type_entries(translate, plugin_labels, include_web_only=True):
             if tid == SEPARATOR:
                 continue
             plugin = tid in plugin_ids
@@ -2748,20 +3563,44 @@ class DisplayPadService(Service):
                 entry["feature"] = features.feature_of_type(tid)
                 off.append(entry)
                 continue
-            try:
-                opts = self._type_options(tid, pm)
-            except Exception:
-                opts = None
-            if opts is not None:
-                entry["options"] = opts
-                if plugin:
-                    # the screen's dropdown for these is editable
-                    entry["kind"] = "select"
-                    entry["editable"] = True
+            self._fill_plugin_entry(entry, tid, plugin, pm)
             out.append(entry)
+        legacy = []
+        try:
+            legacy_labels = pm.get_legacy_action_type_labels() if pm is not None else []
+        except Exception:
+            legacy_labels = []
+        for tid, label in legacy_labels:
+            entry = {"id": tid, "label": label, "plugin": True, "label_key": None,
+                     "kind": "text"}
+            self._fill_plugin_entry(entry, tid, True, pm)
+            legacy.append(entry)
         offered = {e["id"] for e in out}
         secondary = [t for t in SECONDARY_TYPES if t in offered]
-        return {"types": out, "secondary": secondary, "double": list(secondary), "off": off}
+        return {"types": out, "secondary": secondary, "double": list(secondary), "off": off,
+                "legacy": legacy}
+
+    def _fill_plugin_entry(self, entry, tid, plugin, pm):
+        """The value editor of one entry: a plugin's value form, else a list."""
+        if plugin and pm is not None and entry.get("kind") == "text":
+            try:
+                form = pm.get_action_value_form(tid)
+            except Exception:
+                form = None
+            if form is not None:
+                entry["kind"] = "pform"
+                entry["form"] = form
+                return
+        try:
+            opts = self._type_options(tid, pm)
+        except Exception:
+            opts = None
+        if opts is not None:
+            entry["options"] = opts
+            if plugin:
+                # the screen's dropdown for these is editable
+                entry["kind"] = "select"
+                entry["editable"] = True
 
     def pictures(self):
         """Every picture path a key of any page shows or carries: the live
@@ -2783,10 +3622,10 @@ class DisplayPadService(Service):
                     for a in list(acts or []):
                         if isinstance(a, dict) and isinstance(a.get("icon"), str):
                             out.add(a["icon"])
-                        tog = a.get("toggle") if isinstance(a, dict) else None
-                        if isinstance(tog, dict) and isinstance(tog.get("image"), str) \
-                                and tog["image"]:
-                            out.add(tog["image"])     # a toggle key's second picture
+                        if isinstance(a, dict):
+                            out.update(key_tree.pictures(a))   # states', toggles', menu items' pictures
+                out.update(p for p in (self.menu_tiles or {}).values() if isinstance(p, str))
+                out.update(p for p in dict(self.live.overlay_images).values() if isinstance(p, str))
                 return out
             except RuntimeError:
                 continue
@@ -2797,7 +3636,7 @@ class DisplayPadService(Service):
         self.model.clear_key_image(idx)
         self.model.set_key_text(self.model.current_page, idx, None)
         self.save_page_action(self.model.current_page, idx, "none", "", origin=origin,
-                              toggle=False)
+                              toggle=False, states=False, run={})
         self.start_upload()
 
     def clear_page(self, origin=None):
@@ -2813,6 +3652,8 @@ class DisplayPadService(Service):
         return True
 
     def clear_page_now(self, origin=None):
+        self.close_menu("edited", upload=False)
+        self.runner.cancel_runs()
         page_btns, new_actions = self.model.clear_page()
         # The services follow the page's actions, and this is the one writer
         # that does not go through save_page_action, so it has to ask for
@@ -2894,6 +3735,7 @@ class DisplayPadService(Service):
             return {"page": page, "kind": kind, "queued": False}
         if self.uploading:
             raise CommandError("the DisplayPad is busy, try again in a moment")
+        self.close_menu("edited", upload=False)
         queued = bool(self.animating)
         if queued:
             self.stop_animation()
@@ -2926,6 +3768,7 @@ class DisplayPadService(Service):
         if not model.clear_fullscreen(page):
             return False
         if current:
+            self.close_menu("edited", upload=False)
             if self.animating:
                 self.stop_animation()
                 self.app.scheduler.call_later(600, self.start_upload)

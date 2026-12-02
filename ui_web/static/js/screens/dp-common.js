@@ -14,8 +14,9 @@ export function frame(el, active, withPages) {
     // Profiles need the whole menu on a phone.
     bc.remote && bc.rights !== "menu" ? null : railItem("displaypad", active),
     h("a", { href: "#/displaypad/keys", class: active === "keys" ? "on" : "", "aria-current": active === "keys" ? "page" : null }, icon("keys"), t("dp_rail_keys")),
-    h("a", { href: "#/displaypad/settings", class: active === "settings" ? "on" : "", "aria-current": active === "settings" ? "page" : null }, icon("sliders"), t("dp_rail_settings")),
+    // the device's own pages before its settings, as on the Everest Max (Display Dial)
     h("a", { href: "#/displaypad/pads", class: active === "pads" ? "on" : "", "aria-current": active === "pads" ? "page" : null }, icon("vpad"), t("vp_rail")),
+    h("a", { href: "#/displaypad/settings", class: active === "settings" ? "on" : "", "aria-current": active === "settings" ? "page" : null }, icon("sliders"), t("dp_rail_settings")),
     railItems("displaypad", active));
   const col = withPages ? h("section", { class: "col" }) : null;
   const main = h("section", { class: "main" });

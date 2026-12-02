@@ -15,7 +15,7 @@ import bc from "./bridge.js";
 import * as i18n from "./i18n.js";
 import { t } from "./i18n.js";
 import { toast } from "./ui.js";
-import { padGrid } from "./pad-grid.js";
+import { padGrid, menuKeys, gridIndices } from "./pad-grid.js";
 
 const GONE_CLOSE_MS = 2000;
 
@@ -85,8 +85,10 @@ async function load() {
     return;
   }
   showNotice("");
+  // An open pop-up menu: the window shows only its tiles; a click goes to the menu.
+  const keys = r.menu ? menuKeys(r.keys || {}, r.menu, (i) => i, gridIndices(r.rows, r.cols)) : r.keys || {};
   S.view = { name: r.name || "", rows: r.rows, cols: r.cols, pages: Array.isArray(r.pages) ? r.pages : [],
-    page: r.current_page, keys: r.keys || {} };
+    page: r.current_page, keys };
   render();
 }
 
@@ -175,7 +177,12 @@ const mine = (p) => p && p.pad === S.id;
 bc.on("vpads.changed", (_t, p) => { if (!p || mine(p) || p.what === "list") soon("load", load); });
 bc.on("vpads.page", (_t, p) => { if (mine(p)) soon("load", load, 30); });
 bc.on("vpads.pressed", (_t, p) => { if (mine(p) && S.grid && !S.gone) S.grid.pressed(p.key); });
+bc.on("vpads.key_progress", (_t, p) => { if (mine(p) && S.grid && !S.gone) S.grid.progress(p.key, p.fraction, p.active); });
+bc.on("vpads.key_flash", (_t, p) => { if (mine(p) && S.grid && !S.gone) S.grid.flash(p.key, p); });
 bc.on("vpads.key_live", (_t, p) => { if (mine(p) && S.grid && !S.gone) S.grid.live(p.key, p.text, p.state, p); });
+// A key with states changed its state (its picture follows).
+bc.on("vpads.key_state", (_t, p) => { if (mine(p)) soon("load", load, 30); });
+bc.on("vpads.menu", (_t, p) => { if (mine(p)) soon("load", load, 0); });
 bc.on("i18n.changed", async () => { await i18n.load(); labels(); if (S.view) render(); });
 // The devserver's event stream came back: events may have been missed.
 window.addEventListener("bc:reconnected", () => soon("load", load));

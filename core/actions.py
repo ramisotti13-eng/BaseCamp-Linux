@@ -41,6 +41,12 @@ What run() does, in the order it is checked (pinned by tools/test_actions.py):
     an output that is not there goes to on_error.
  4h. media with a value: core/media_keys.py on a daemon thread (playerctl,
     pactl); a problem goes to on_error.
+ 4h2. window with a value: core/window_keys.py on a daemon thread (KWin over D-Bus,
+    gsettings and the input tools, Win32, the portal); a refusal goes to on_error and a
+    cancelled screenshot picker is no failure.
+ 4i. sound with a value: core/sound_keys.py on a daemon thread (it starts a
+    player process); a missing file or no player goes to on_error.
+ 4j. sound_stop (any value, empty = all): core/sound_keys.py on a daemon thread.
  4e. openrgb with a value: core/openrgb/keys.py on a daemon thread (it talks to
     OpenRGB's SDK server, 2 s timeouts); a problem goes to on_error.
  7. shell and app run as a shell command, url and folder are opened, on the
@@ -66,7 +72,7 @@ log = logging.getLogger("basecamp.core.actions")
 #: Types the dispatcher knows itself, in no particular order.
 BUILTIN_TYPES = ("none", "obs", "macro", "keypress", "text",
                  "shell", "app", "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene",
-                 "audio_output", "media")
+                 "audio_output", "media", "window", "sound", "sound_stop", "discord", "steam")
 #: The built-in types that start a program.
 LAUNCH_TYPES = ("shell", "app", "url", "folder")
 #: The types that talk to the network (core/net_actions.py).
@@ -190,7 +196,7 @@ class ActionDispatcher:
         """Run one action. Returns what happened, as a short code:
 
         handled, off, obs, obs_unavailable, macro_started, macro_stopped,
-        macro_missing, keypress, text, net, profile, spotify, openrgb, scene, plugin, none, launched, unknown
+        macro_missing, keypress, text, net, profile, spotify, discord, openrgb, scene, plugin, none, launched, unknown
 
         `on_error(message)` is called, on the thread that ran it, when an
         http or mqtt action fails (an error status, no answer, a refusal).
@@ -230,6 +236,12 @@ class ActionDispatcher:
         if type_id == "spotify" and value:
             self._spawn(self._run_spotify, value, on_error)
             return "spotify"
+        if type_id == "discord" and value:
+            self._spawn(self._run_discord, value, on_error)
+            return "discord"
+        if type_id == "steam" and value:
+            self._spawn(self._run_steam, value, on_error)
+            return "steam"
         if type_id == "openrgb" and value:
             self._spawn(self._run_openrgb, value, on_error)
             return "openrgb"
@@ -242,9 +254,18 @@ class ActionDispatcher:
         if type_id == "media" and value:
             self._spawn(self._run_media, value, on_error)
             return "media"
+        if type_id == "window" and value:
+            self._spawn(self._run_window, value, on_error)
+            return "window"
+        if type_id == "sound" and value:
+            self._spawn(self._run_sound, value, on_error)
+            return "sound"
+        if type_id == "sound_stop":
+            self._spawn(self._run_sound_stop, value, on_error)
+            return "sound_stop"
         handler = self.plugin_handler(type_id)
         if handler:
-            self._spawn(handler, value)
+            self._spawn(self._run_plugin, handler, type_id, value, on_error)
             return "plugin"
         if type_id == "none" or not value:
             return "none"
@@ -260,6 +281,31 @@ class ActionDispatcher:
         except Exception:
             pass
         return "launched"
+
+    def _run_plugin(self, handler, type_id, value, on_error):
+        """A plugin's key handler, on a thread of its own. It says the key
+        failed by raising core.plugins.KeyActionError(reason) or by returning a
+        short string; both go to on_error (the key flashes red). Any other
+        exception is a plugin bug: logged, and reported the same way."""
+        from core.plugins import KeyActionError
+        message = None
+        try:
+            result = handler(value)
+            if isinstance(result, str) and result.strip():
+                message = result.strip()[:200]
+        except KeyActionError as e:
+            message = str(e)[:200] or "failed"
+        except Exception as e:
+            log.exception("plugin action %s crashed", type_id)
+            message = (str(e) or type(e).__name__)[:200]
+        if message is None:
+            return
+        log.warning("plugin action %s failed: %s", type_id, message)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("the %s error callback failed", type_id)
 
     def _run_net(self, type_id, value, on_error):
         """An HTTP request or MQTT publish, on a thread of its own (5 s at
@@ -318,6 +364,24 @@ class ActionDispatcher:
             except Exception:
                 log.exception("on_error of the sound output action failed")
 
+    def _run_window(self, value, on_error):
+        """A "Window" key (core/window_keys.py), on a thread of its own."""
+        from core import window_keys
+        try:
+            window_keys.run(value)
+            return
+        except window_keys.WindowKeyError as e:
+            message = str(e)
+        except Exception as e:             # a bug must not stay silent
+            log.exception("window action crashed")
+            message = str(e)
+        log.warning("window action failed: %s", message)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("on_error of the window action failed")
+
     def _run_media(self, value, on_error):
         """A "Media" key (core/media_keys.py), on a thread of its own."""
         from core import media_keys
@@ -335,6 +399,43 @@ class ActionDispatcher:
                 on_error(message)
             except Exception:
                 log.exception("on_error of the media action failed")
+
+    def _run_sound(self, value, on_error):
+        """A "Sound" key (core/sound_keys.py), on a thread of its own. A sound
+        that is gone, or no player, is reported (the key flashes)."""
+        from core import sound_files, sound_keys
+        from core.platform import sound_play
+        try:
+            sound_keys.run(value, on_error)
+            return
+        except (sound_keys.SoundKeyError, sound_play.SoundPlayError, sound_files.SoundFileError) as e:
+            message = str(e)
+        except Exception as e:             # a bug must not stay silent
+            log.exception("sound action crashed")
+            message = str(e)
+        log.warning("sound action failed: %s", message)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("on_error of the sound action failed")
+
+    def _run_sound_stop(self, value, on_error):
+        """A "Stop sounds" key (core/sound_keys.py), on a thread of its own."""
+        from core import sound_keys
+        try:
+            sound_keys.run_stop(value)
+            return
+        except sound_keys.SoundKeyError as e:
+            message = str(e)
+        except Exception as e:
+            log.exception("sound stop action crashed")
+            message = str(e)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("on_error of the sound stop action failed")
 
     def _run_scene(self, value, on_error):
         """A "Scene" key, on a thread of its own. A scene that no longer
@@ -373,6 +474,44 @@ class ActionDispatcher:
                 on_error(message)
             except Exception:
                 log.exception("the spotify error callback failed")
+
+    def _run_discord(self, value, on_error):
+        """A Discord key, on a thread of its own. Discord closed, not
+        authorised or refusing does nothing and is reported."""
+        from core import discord_keys
+        try:
+            discord_keys.run(value)
+            return
+        except discord_keys.DiscordKeyError as e:
+            message = str(e)
+        except Exception as e:             # a bug must not stay silent
+            log.exception("discord action crashed")
+            message = str(e)
+        log.warning("discord action failed: %s", message)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("the discord error callback failed")
+
+    def _run_steam(self, value, on_error):
+        """A Steam key, on a thread of its own: a launch key opens the
+        steam:// address, a "now" key does nothing."""
+        from core import steam_keys
+        try:
+            steam_keys.run(value)
+            return
+        except steam_keys.SteamKeyError as e:
+            message = str(e)
+        except Exception as e:             # a bug must not stay silent
+            log.exception("steam action crashed")
+            message = str(e)
+        log.warning("steam action failed: %s", message)
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                log.exception("the steam error callback failed")
 
     def _run_openrgb(self, value, on_error):
         """An OpenRGB key, on a thread of its own. A problem (OpenRGB not

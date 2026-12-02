@@ -40,7 +40,7 @@ export async function mount(el) {
     // Base Camp shows one number: keyboard.dock.numpad (57.24.20); a module that is not attached has none.
     const parts = ["keyboard", "dock", "numpad"].map((k) => fw.v[k]).filter((x) => x != null);
     fwNumber.textContent = parts.length ? t("em_fw_version", { v: parts.join(".") }) : t("em_fw_unknown");
-    fwSub.textContent = fw.error ? t("em_fw_failed", { err: fw.error }) : fw.v.busy ? t("em_fw_busy") : fw.v.bootloader != null ? t("em_fw_bootloader") + " " + fw.v.bootloader : "";
+    fwSub.textContent = fw.error ? (/claim|busy|access denied/i.test(fw.error) ? t("em_fw_claimed") : t("em_fw_failed", { err: fw.error })) : fw.v.busy ? t("em_fw_busy") : fw.v.bootloader != null ? t("em_fw_bootloader") + " " + fw.v.bootloader : "";
   };
   async function readVersions() {
     const r = await bc.call("everest_max.versions", {});

@@ -348,6 +348,45 @@ After registration, "Play Sound" appears in the type dropdown. The user can
 type a sound file path in the action field. When they press the button, your
 `on_press` handler runs.
 
+#### A key form from lists (`form=`), old types (`legacy=`), failed keys
+
+`register_action_type(..., form=fn, legacy=False)` lets the key form draw linked
+dropdowns, a slider and a colour field instead of a text box. Ask
+`getattr(ctx, "api_forms", 0) >= 1` first: an older app does not know the
+keywords (register the type with `value_options=` there).
+
+`fn()` returns a spec, or `None` (no form). It must answer from memory and never
+from the network: it runs each time the key form opens. Keep a last-known list
+and refresh it in the background.
+
+```python
+{"v": 1,
+ "fields": [{"id": "target", "kind": "select", "label": "Light or room", "required": True,
+             "options": [{"value": "group:1", "label": "Living room", "group": "Rooms"}]},
+            {"id": "level", "kind": "range", "label": "Brightness", "min": 1, "max": 100,
+             "default": 50, "show_when": {"op": ["bri"]}}],
+ "notice": "text under the fields", "tone": ""}      # tone: "", "warn", "err"
+```
+
+| Item | Rule |
+|---|---|
+| Field `kind` | `select`, `range`, `color`, `text`; `id` matches `^[a-z][a-z0-9_]{0,23}$`, unique |
+| Limits | 12 fields, 1000 options per field and 4000 over the whole form, texts cut at 200 characters |
+| `when` (on an option) | `{field_id: [values]}`: the option is listed only when every named earlier field holds one of the values |
+| `show_when` (on a field) | same rule, the field is shown only then |
+| Value | the key stores one JSON string: `{"v":1, <id>: <value of each shown field>, "labels": {<select id>: <chosen label>}}`; a range is an integer, a colour `#RRGGBB` |
+| Missing option | a stored value that is no longer offered is shown as "<label> (not found)" and kept until the user picks another |
+
+Everything in the spec is shown as text, never as markup. The labels are yours,
+in the user's language.
+
+`legacy=True` hides a type from the action menu except on a key that already has
+it; its handler keeps running. Use it for the old types a new one replaces.
+
+A handler says that the key failed by raising `core.plugins.KeyActionError(reason)`
+or by returning a short string: the key flashes red. Any other exception is
+logged and flashes the key too. Returning `None` means all went well.
+
 **Important:** The handler runs in a background thread, not the GUI thread.
 If you need to update the GUI from the handler, use `ctx.schedule()`.
 

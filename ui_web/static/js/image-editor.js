@@ -13,6 +13,7 @@
 import bc from "./bridge.js";
 import { t } from "./i18n.js";
 import { h, clear, modal, toast, confirmDialog } from "./ui.js";
+import { openKeyDesigner } from "./key-designer.js";
 
 const ASPECTS = { displaypad_key: [1, 1], everest_dkey: [1, 1], everest_main: [240, 204], displaypad_fullscreen: [10, 3] };
 const ALL = "\u0000all";
@@ -224,6 +225,14 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     if (p) load(p);
   } }, t("ie_browse"));
 
+  // The key designer: its picture lands in "Your pictures" and is loaded here to be cropped like any other.
+  const design = h("button", { class: "btn", type: "button", id: "ie-design", onclick: async () => {
+    const p = await openKeyDesigner({});
+    if (!p) return;
+    await loadLibrary();
+    load(p);
+  } }, t("kd_open"));
+
   const select = h("select", { class: "field", id: "ie-category", "aria-label": t("ie_category") });
   const grid = h("div", { class: "libgrid ie-grid" });
   let entries = [];
@@ -308,6 +317,7 @@ export function openImageEditor({ target = "displaypad_key", current = null, tit
     const right = h("div", { class: "ie-right" },
       h("span", { class: "lab" }, t("ie_file")),
       h("div", { class: "inline-row ie-filerow" }, browse, fileName),
+      h("div", { class: "inline-row ie-designrow" }, design),
       h("span", { class: "lab", style: "margin-top:18px" }, t("ie_yours")),
       select, grid);
     const { dlg, close } = modal({

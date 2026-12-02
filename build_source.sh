@@ -55,9 +55,11 @@ cp -r plugins                   "$ROOT/"
 # (gui.run(), ui_web/launch.py).
 cp -r ui_web                    "$ROOT/"
 cp webui.py                     "$ROOT/"
-# resources/ (icons, splash images) is intentionally NOT in the overlay —
-# it's static and would just bloat the tarball. New icons require an
-# AppImage rebuild.
+# resources/ (icons, splash images) is intentionally NOT in the overlay, it
+# is static and would just bloat the tarball. The one exception is the key
+# designer's symbol font (resources/icons, about 2.7 MB): an AppImage updated
+# by overlay finds it there (core/key_designer.py looks in the overlay first).
+mkdir -p "$ROOT/resources" && cp -r resources/icons "$ROOT/resources/"
 
 # Drop __pycache__ and .pyc from copied trees — they'd just bloat the tarball
 find "$ROOT" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true

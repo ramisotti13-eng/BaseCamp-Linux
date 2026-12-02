@@ -45,10 +45,12 @@ from core.devices.displaypad import images as dpi
 from core.devices.displaypad.actions import LIVE_TYPES  # noqa: F401 (named here too)
 from core.devices.displaypad.protocol import ICON_SIZE, KEYS_PER_ROW, NUM_KEYS
 from core.spotify_keys import is_song_info
-from core.status_keys import LABELS, parse_value as parse_status
+from core.status_keys import ALERT_KINDS, LABELS, parse_value as parse_status
 from core.timer_keys import KINDS as COUNT_KINDS, KeyStates
 
-PC_INFO_NAMES = ("cpu", "ram", "disk", "net", "gpu")
+PC_INFO_NAMES = ("cpu", "ram", "disk", "net", "gpu", "cpu_temp")
+#: Weather, the next calendar event and a countdown (core/livekeys/draw.py).
+INFO_KINDS = ("weather", "calendar", "countdown")
 
 SCREEN_W = ICON_SIZE * KEYS_PER_ROW                 # 612
 SCREEN_H = ICON_SIZE * (NUM_KEYS // KEYS_PER_ROW)   # 204
@@ -101,6 +103,27 @@ def key_spec(action):
         return ("status", parse_status(action.get("action")))
     if kind == "spotify" and is_song_info(action.get("action")):
         return ("spotify", {})
+    if kind == "discord":
+        from core import discord_keys
+        sk = discord_keys.state_kind(action.get("action"))
+        if sk:
+            return ("status", {"kind": sk, "on": "", "off": ""})
+    if kind == "steam":
+        from core import steam_keys
+        if steam_keys.is_now(action.get("action")):
+            return ("steam", {})
+    if kind in INFO_KINDS:
+        from core.livekeys import feeds
+        if kind == "weather":
+            opts = feeds.parse_weather(action.get("action"))
+            opts["feed"] = feeds.weather_feed(opts)
+        elif kind == "calendar":
+            opts = feeds.parse_calendar(action.get("action"))
+            opts["feed"] = feeds.calendar_feed(opts)
+        else:
+            opts = feeds.parse_countdown(action.get("action"))
+            opts["epoch"] = feeds.countdown_epoch(opts["at"]) if opts["at"] else None
+        return (kind, opts)
     return None
 
 
@@ -110,6 +133,8 @@ def period(spec):
         return 1.0 if spec[1]["seconds"] else 60.0
     if spec[0] in COUNT_KINDS:
         return 1.0
+    if spec[0] in INFO_KINDS or spec[0] == "steam":
+        return 90000.0           # they follow their own next change (core/livekeys/draw.py)
     return LiveKeys.PC_INFO_SECONDS
 
 
@@ -205,7 +230,8 @@ def _analog(draw, lt, seconds):
     draw.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=_SECOND if seconds else _FG)
 
 
-_PC_LABELS = {"cpu": "CPU", "ram": "RAM", "disk": "DISK", "net": "NET", "gpu": "GPU"}
+_PC_LABELS = {"cpu": "CPU", "ram": "RAM", "disk": "DISK", "net": "NET", "gpu": "GPU",
+               "cpu_temp": "TEMP"}
 
 
 def _rate(mbs):
@@ -225,7 +251,7 @@ def render_pc_info_key(name, value):
     draw = ImageDraw.Draw(img)
     _centered(draw, 15, _PC_LABELS.get(name, name.upper()), dpi._font(15), _DIM)
     if value is None:
-        _centered(draw, 52, "–", dpi._font(34), _FG)
+        _centered(draw, 52, "\u2013", dpi._font(34), _FG)
         return img
     if name == "net":
         text, unit = _rate(max(0.0, float(value)))
@@ -233,7 +259,7 @@ def render_pc_info_key(name, value):
         _centered(draw, 82, unit, dpi._font(14), _DIM)
         return img
     pct = max(0, min(100, int(round(float(value)))))
-    text = "%d%%" % pct
+    text = ("%d \u00b0C" % int(round(float(value)))) if name == "cpu_temp" else "%d%%" % pct
     _centered(draw, 50, text, _fit(draw, text, ICON_SIZE - 10, (36, 32, 28)), _FG)
     x0, x1, y0, y1 = 12, ICON_SIZE - 12, 78, 86
     draw.rectangle([x0, y0, x1, y1], fill=_TRACK)
@@ -252,6 +278,37 @@ def render_error_key():
     draw = ImageDraw.Draw(img)
     _centered(draw, ICON_SIZE / 2, "!", dpi._font(64), _FG)
     return img
+
+
+_RING_TRACK = (60, 60, 60)
+_RING_FILL = (255, 255, 255)
+_RING_WIDTH = 4
+_RING_INSET = 5
+
+
+def draw_progress_ring(img, fraction):
+    """A copy of the key tile `img` (102x102) with THE progress ring of a key:
+    a grey track all round and a white arc from 12 o'clock clockwise over
+    `fraction` (0..1) of the circle; None means the whole ring (a sound of
+    unknown length). 4 px wide, its outer edge 5 px inside the tile. Grey and
+    white read the same in BGR and RGB. Drawn for a running step list and for
+    a playing sound alike (core/key_ring.py decides which one shows)."""
+    out = img.convert("RGB").copy()
+    draw = ImageDraw.Draw(out)
+    box = [_RING_INSET, _RING_INSET, ICON_SIZE - 1 - _RING_INSET, ICON_SIZE - 1 - _RING_INSET]
+    draw.ellipse(box, outline=_RING_TRACK, width=_RING_WIDTH)
+    if fraction is None:
+        f = 1.0
+    else:
+        try:
+            f = max(0.0, min(1.0, float(fraction)))
+        except (TypeError, ValueError):
+            f = 0.0
+    if f >= 1.0:
+        draw.ellipse(box, outline=_RING_FILL, width=_RING_WIDTH)
+    elif f > 0:
+        draw.arc(box, -90, -90 + 360.0 * f, fill=_RING_FILL, width=_RING_WIDTH)
+    return out
 
 
 _COUNT_LABELS = {"timer": "TIMER", "stopwatch": "STOP", "counter": "COUNT"}
@@ -302,7 +359,7 @@ def status_color(kind, state):
     for a lock that is off."""
     if state not in ("on", "off"):
         return _ST_GREY
-    alert = kind in ("mic_mute", "speaker_mute", "obs_record", "obs_stream")
+    alert = kind in ALERT_KINDS
     if state == "on":
         return _ST_RED if alert else _ST_GREEN
     return _ST_GREEN if alert else _ST_NEUTRAL
@@ -310,10 +367,15 @@ def status_color(kind, state):
 
 def _status_symbol(draw, kind, col, slash):
     """A simple symbol inside the ring (centre 51, 42)."""
-    if kind == "mic_mute":
+    if kind in ("mic_mute", "discord_mute"):
         draw.rounded_rectangle([45, 27, 57, 47], radius=6, fill=col)
         draw.arc([39, 34, 63, 56], 0, 180, fill=col, width=3)
         draw.line([51, 56, 51, 60], fill=col, width=3)
+    elif kind == "discord_deaf":
+        # a headset: the band over two ear cups
+        draw.arc([36, 27, 66, 57], 180, 360, fill=col, width=4)
+        draw.rounded_rectangle([33, 42, 42, 56], radius=3, fill=col)
+        draw.rounded_rectangle([60, 42, 69, 56], radius=3, fill=col)
     elif kind == "speaker_mute":
         draw.polygon([(34, 37), (42, 37), (52, 29), (52, 55), (42, 47), (34, 47)], fill=col)
         if not slash:
@@ -357,7 +419,8 @@ def render_status_key(kind, state, on_path="", off_path=""):
     draw = ImageDraw.Draw(img)
     col = status_color(kind, state)
     draw.ellipse([21, 12, 81, 72], outline=col, width=5)
-    _status_symbol(draw, kind, col, state == "on" and kind in ("mic_mute", "speaker_mute"))
+    _status_symbol(draw, kind, col, state == "on" and kind in (
+        "mic_mute", "speaker_mute", "discord_mute", "discord_deaf"))
     label = LABELS.get(kind, "?")
     _centered(draw, 90, label, dpi._font(15), _DIM if state == "unavailable" else _FG)
     return img
@@ -446,6 +509,47 @@ def render_spotify_key(state):
         y += 17
     for line in alines:
         _centered(draw, y + 7, line, af, _SP_GREEN)
+    return img
+
+
+def render_steam_key(cover_path, name, seconds, none_text="No game"):
+    """A "Steam now playing" key: the game's cover (centre cropped, darker at
+    the bottom) with the play time in a bar at the foot, "1:23" from an hour
+    on and "23 min" before. No game (`seconds` None): a quiet dark card with
+    a controller and `none_text`. Without a cover the name stands in."""
+    if seconds is None:
+        img = Image.new("RGB", (ICON_SIZE, ICON_SIZE), _BG)
+        d = ImageDraw.Draw(img)
+        col = _DIM
+        d.rounded_rectangle([26, 30, 76, 56], radius=12, outline=col, width=3)
+        d.line([36, 43, 44, 43], fill=col, width=3)
+        d.line([40, 39, 40, 47], fill=col, width=3)
+        d.ellipse([57, 38, 61, 42], fill=col)
+        d.ellipse([63, 43, 67, 47], fill=col)
+        _centered(d, 78, none_text, _fit(d, none_text, ICON_SIZE - 10, (15, 13, 11)), _DIM)
+        return img
+    from core.steam_keys import play_time_text
+    cover = None
+    if cover_path:
+        try:
+            with Image.open(cover_path) as im:
+                cover = ImageOps.fit(im.convert("RGB"), (ICON_SIZE, ICON_SIZE))
+        except Exception:
+            cover = None
+    img = cover if cover is not None else Image.new("RGB", (ICON_SIZE, ICON_SIZE), _BG)
+    d = ImageDraw.Draw(img)
+    if cover is None:
+        font = dpi._font(14)
+        lines = _wrap(d, name, font, ICON_SIZE - 10, 3)
+        y = 14
+        for line in lines:
+            _centered(d, y + 8, line, font, _FG)
+            y += 18
+    bar = Image.new("RGB", (ICON_SIZE, 26), (0, 0, 0))
+    img.paste(Image.blend(img.crop((0, ICON_SIZE - 26, ICON_SIZE, ICON_SIZE)), bar, 0.7),
+              (0, ICON_SIZE - 26))
+    d = ImageDraw.Draw(img)
+    _centered(d, ICON_SIZE - 13, play_time_text(seconds), dpi._font(15), _FG)
     return img
 
 
@@ -560,6 +664,19 @@ def save_png(img, path):
 
 # ── Keeping the keys up to date ───────────────────────────────────────────────
 
+class _Anim:
+    """A moving weather key: its still base (drawn once per change of data) and
+    the symbol's cached frames; picture() pastes the current one."""
+
+    def __init__(self, base, frames, at):
+        self.base, self.frames, self.at = base, frames, at
+        self.step = 0
+
+    def picture(self):
+        from core.livekeys import draw
+        return draw.compose(self.base, self.frames[self.step], self.at)
+
+
 class LiveKeys:
     """The clock and PC-info keys of the page on the pad.
 
@@ -575,6 +692,10 @@ class LiveKeys:
     EARLY = 0.05
     #: Fired this long after a key is due, so a clock lands past the boundary.
     SLACK_MS = 15
+    #: One tick for every animated key together (about 6 pictures a second).
+    ANIM_MS = 160
+    #: While the pad cannot take pictures (an upload, a mirror), look again this often.
+    ANIM_WAIT_MS = 1000
 
     def __init__(self, model, scheduler, push, now=time.time, sampler=None,
                  frame_dir=None, states=None):
@@ -603,6 +724,48 @@ class LiveKeys:
         # and spotify_shown(bool) is told whether the page shows such a key.
         self.spotify = None
         self.spotify_shown = None
+        # Weather and calendar keys (core/livekeys): feeds(feed id) -> the
+        # feed's data or None, feeds_shown({feed id: {kind, ...}}) is told which
+        # feeds the page on the pad needs (a calendar's source is in it, for
+        # the service only).
+        self.feeds = None
+        self.feeds_shown = None
+        # "Steam now playing" keys (core/steam_keys.py): steam() -> the state
+        # dict, steam_shown(bool) is told whether the page shows such a key.
+        self.steam = None
+        self.steam_shown = None
+        # A pop-up menu's live items (set_overlay): while it is a dict, these
+        # are the specs and no key of the page is drawn.
+        self.overlay = None
+        self.overlay_kid = None
+        self.overlay_images = {}     # str(key) -> frame file of an item
+        # Moving weather symbols ("Animations on keys"): `animations` is the
+        # setting, `anim` the keys that move now (key -> _Anim), drawn by one
+        # timer (anim_handle) for all of them. The service sets `gate` (False
+        # while the pad cannot take pictures) and `busy(key)` (True while the
+        # last picture of the key still waits in the upload queue).
+        self.animations = True
+        self.anim = {}
+        self.anim_handle = None
+        self.gate = None
+        self.busy = None
+        self.ticking = False         # True while a tick files its picture (the service stays quiet)
+        self.ticks = 0               # animation ticks run (for the tests)
+
+    def set_overlay(self, specs, kid_of=None):
+        """Draw `specs` ({key: spec}) instead of the page's live keys, or the
+        page's again (None). Their frames go to dp_live_menu_k<key>.png and
+        into `overlay_images`, never into the page's image map; a timer,
+        stopwatch or counter item keeps its state under kid_of(key). Nothing
+        is drawn here: the caller calls refresh()."""
+        self.last.clear()
+        if specs is None:
+            self.overlay = self.overlay_kid = None
+            self.overlay_images = {}
+            return
+        self.overlay = dict(specs)
+        self.overlay_kid = kid_of
+        self.overlay_images = {}
 
     # ── What there is ─────────────────────────────────────────────────────────
 
@@ -621,6 +784,8 @@ class LiveKeys:
             return list(PC_INFO_NAMES[:4])
 
     def _page_specs(self):
+        if self.overlay is not None:
+            return dict(self.overlay)
         given = getattr(self.model, "given", None)
         if given is not None and given(self.model.current_page):
             return {}            # Companion draws every key of this page
@@ -655,12 +820,15 @@ class LiveKeys:
             if idx not in self.specs:
                 del self.last[idx]
         self.due = {}
+        self.anim = {}
         self._cancel()
         self._report()
         if not self.specs or self.paused:
+            self._anim_sync()
             return
         self._draw(sorted(self.specs), self.now(), push)
         self._arm()
+        self._anim_sync()
 
     def _report(self):
         """Tell the state source which status kinds are on show: those of the
@@ -671,6 +839,23 @@ class LiveKeys:
             if shown != getattr(self, "_spotify_reported", None):
                 self._spotify_reported = shown
                 self.spotify_shown(shown)
+        if self.steam_shown is not None:
+            shown = not (self.paused or self.stopped) and any(
+                s[0] == "steam" for s in self.specs.values())
+            if shown != getattr(self, "_steam_reported", None):
+                self._steam_reported = shown
+                self.steam_shown(shown)
+        if self.feeds_shown is not None:
+            need = {}
+            if not (self.paused or self.stopped):
+                for kind, opts in self.specs.values():
+                    if kind == "weather" and opts["feed"]:
+                        need[opts["feed"]] = {"kind": "weather", "lat": opts["lat"], "lon": opts["lon"]}
+                    elif kind == "calendar" and opts["feed"]:
+                        need[opts["feed"]] = {"kind": "calendar", "source": opts["source"]}
+            if need != getattr(self, "_feeds_reported", None):
+                self._feeds_reported = need
+                self.feeds_shown(dict(need))
         if self.on_shown is None:
             return
         kinds = set()
@@ -690,6 +875,17 @@ class LiveKeys:
             if spec[0] == "status" and spec[1]["kind"] == kind:
                 self._draw([idx], self.now(), True)
 
+    def feeds_changed(self, feed_id):
+        """A feed's data changed: draw the weather and calendar keys that show it."""
+        if self.stopped or self.paused:
+            return
+        hit = [i for i in sorted(self.specs)
+               if self.specs[i][0] in ("weather", "calendar") and self.specs[i][1].get("feed") == feed_id]
+        if hit:
+            self._draw(hit, self.now(), True)
+            self._arm()
+            self._anim_sync()
+
     def spotify_changed(self):
         """The song changed: draw the song info keys of the page."""
         if self.stopped or self.paused:
@@ -697,6 +893,15 @@ class LiveKeys:
         for idx in sorted(self.specs):
             if self.specs[idx][0] == "spotify":
                 self._draw([idx], self.now(), True)
+
+    def steam_changed(self):
+        """The running game changed: draw the Steam keys of the page."""
+        if self.stopped or self.paused:
+            return
+        hit = [i for i in sorted(self.specs) if self.specs[i][0] == "steam"]
+        if hit:
+            self._draw(hit, self.now(), True)
+            self._arm()
 
     def touch(self, idx, push=True):
         """A press changed key `idx`: draw it now and arm the timer for it."""
@@ -707,6 +912,11 @@ class LiveKeys:
 
     def _finished(self, kid):
         """A timer reached zero: when its page is shown, it flashes now."""
+        if self.overlay is not None:
+            for idx in self.overlay:
+                if self._kid(idx, self.model.current_page) == kid:
+                    self.touch(idx)
+            return
         if kid[1] == self.model.current_page and kid[2] in self.specs:
             self.touch(kid[2])
 
@@ -714,6 +924,7 @@ class LiveKeys:
         """Draw nothing until resume(): the pad is dark or locked."""
         self.paused = True
         self._cancel()
+        self._anim_sync()
         self._report()
 
     def resume(self, push=True):
@@ -725,6 +936,7 @@ class LiveKeys:
     def stop(self):
         self.stopped = True
         self._cancel()
+        self._anim_sync()
         self._report()
         if self._sampler is not None:
             try:
@@ -762,7 +974,66 @@ class LiveKeys:
             self._draw(due, now, True)
         self._arm()
 
+    # ── Moving weather symbols ────────────────────────────────────────────────
+
+    def set_animations(self, on):
+        """The setting changed: the weather keys are drawn again, moving or still."""
+        on = bool(on)
+        if on == self.animations:
+            return
+        self.animations = on
+        self.last.clear()            # the still and the first frame differ
+        self.refresh()
+
+    def _anim_wanted(self):
+        return bool(self.animations and self.anim and self.overlay is None
+                    and not self.paused and not self.stopped)
+
+    def _anim_sync(self):
+        """Run the animation timer exactly while some key moves."""
+        if self._anim_wanted():
+            if self.anim_handle is None:
+                self.anim_handle = self.scheduler.call_later(self.ANIM_MS, self._anim_tick)
+        elif self.anim_handle is not None:
+            self.scheduler.cancel(self.anim_handle)
+            self.anim_handle = None
+
+    def _anim_tick(self):
+        self.anim_handle = None
+        if not self._anim_wanted():
+            return
+        wait = self.ANIM_MS
+        try:
+            if self.page != self.model.current_page:
+                pass                         # the page moved on: a refresh is on its way, file nothing
+            elif self.gate is not None and not self.gate():
+                wait = self.ANIM_WAIT_MS     # nothing is drawn while the pad is not ours
+            else:
+                self.ticks += 1
+                self.ticking = True
+                try:
+                    for idx in sorted(self.anim):
+                        if self.busy is not None and self.busy(idx):
+                            continue         # its last picture has not gone out: never let the line grow
+                        a = self.anim[idx]
+                        a.step = (a.step + 1) % len(a.frames)
+                        try:
+                            self._file(idx, self.page, a.picture(), True, disk=False)
+                        except Exception as e:       # one bad key must not stop the others
+                            print(f"[DisplayPad] animated key {idx + 1}: {e}", flush=True)
+                finally:
+                    self.ticking = False
+        finally:
+            if self._anim_wanted():
+                self.anim_handle = self.scheduler.call_later(wait, self._anim_tick)
+
     # ── Drawing ───────────────────────────────────────────────────────────────
+
+    def _kid(self, idx, page):
+        """The id a timer, stopwatch or counter key keeps its state under."""
+        if self.overlay is not None and self.overlay_kid is not None:
+            return self.overlay_kid(idx)
+        return ("dp", page, idx)
 
     def _draw(self, keys, now, push):
         names = sorted({self.specs[i][1] for i in keys if self.specs[i][0] == "pc_info"})
@@ -782,6 +1053,9 @@ class LiveKeys:
                 state = self.spotify() if self.spotify is not None else None
                 self._file(idx, page, render_spotify_key(state), push)
                 continue
+            if spec[0] == "steam":
+                self._file(idx, page, self._steam_image(idx, t), push)
+                continue
             if spec[0] == "status":
                 opts = spec[1]
                 state = "unavailable"
@@ -790,8 +1064,11 @@ class LiveKeys:
                 self.due.pop(idx, None)                   # it changes by event
                 self._file(idx, page, render_status_key(opts["kind"], state, opts["on"], opts["off"]), push)
                 continue
+            if spec[0] in INFO_KINDS:
+                self._file(idx, page, self._info_image(idx, spec, t), push)
+                continue
             if spec[0] in COUNT_KINDS:
-                kid = ("dp", page, idx)
+                kid = self._kid(idx, page)
                 view = self.states.view(kid, spec[0], spec[1])
                 nxt = self.states.next_change(kid, spec[0], spec[1])
                 if nxt is None:
@@ -811,20 +1088,74 @@ class LiveKeys:
                 continue
             self._file(idx, page, img, push)
 
-    def _file(self, idx, page, img, push):
-        """File a drawn picture and queue it when it changed."""
+    def _steam_image(self, idx, t):
+        """The "now playing" key at epoch `t`; while a game runs it is drawn
+        again at each full minute of play time (that is what it shows)."""
+        st = (self.steam() if self.steam is not None else None) or {}
+        since = st.get("since") if st.get("appid") else None
+        tr = getattr(self.model, "translate", None) or (lambda key: key)
+        none = tr("steam_none")
+        if since is None:
+            self.due.pop(idx, None)               # no game: it changes by event
+            return render_steam_key(None, "", None, none)
+        elapsed = max(0.0, t - since)
+        self.due[idx] = t + (60.0 - elapsed % 60.0)
+        return render_steam_key(st.get("cover"), st.get("name") or "", elapsed, none)
+
+    def _info_image(self, idx, spec, t):
+        """A weather, calendar or countdown key at epoch `t`; its next change
+        becomes the key's due time (none: nothing to wait for)."""
+        from core.livekeys import draw
+        kind, opts = spec
+        tr = getattr(self.model, "translate", None) or (lambda key: key)
+        if kind == "countdown":
+            at = opts.get("epoch")
+            img = draw.render_countdown_key(opts, at, t, tr)
+            nxt = draw.countdown_next_change(at, t) if at is not None else None
+        else:
+            data = self.feeds(opts["feed"]) if self.feeds is not None and opts.get("feed") else None
+            img = None
+            self.anim.pop(idx, None)
+            if kind == "weather" and self.animations and self.overlay is None:
+                moving = draw.weather_anim(opts, data, t, tr)
+                if moving is not None:
+                    self.anim[idx] = _Anim(*moving)
+                    img = self.anim[idx].picture()
+            if img is None:
+                img = draw.render(kind, opts, data, t, tr)
+            nxt = (draw.weather_next_change(data, t) if kind == "weather"
+                   else draw.calendar_next_change(data, t))
+        if nxt is None:
+            self.due.pop(idx, None)
+        else:
+            self.due[idx] = t + nxt
+        return img
+
+    def _file(self, idx, page, img, push, disk=True):
+        """File a drawn picture and queue it when it changed. A frame of a
+        moving key (`disk` False) is not written: the file of the last change
+        stands for the editor and a whole page upload, and 6 writes a second
+        would be waste."""
         self.drawn += 1
         data = img.tobytes()
-        path = self.frame_path(page, idx)
-        if (self.last.get(idx) == data and self.model.images.get(str(idx)) == path
-                and os.path.exists(path)):
+        shown = self.overlay_images if self.overlay is not None else self.model.images
+        if self.overlay is not None:
+            if self.frame_dir is None:
+                from shared.config import FRAME_DIR
+                self.frame_dir = FRAME_DIR
+            path = os.path.join(self.frame_dir, "dp_live_menu_k%d.png" % idx)
+        else:
+            path = self.frame_path(page, idx)
+        if (self.last.get(idx) == data and shown.get(str(idx)) == path
+                and (not disk or os.path.exists(path))):
             return           # the same picture is already up
-        try:
-            save_png(img, path)
-        except OSError as e:
-            print(f"[DisplayPad] live key {idx + 1}: {e}", flush=True)
-            return
+        if disk:
+            try:
+                save_png(img, path)
+            except OSError as e:
+                print(f"[DisplayPad] live key {idx + 1}: {e}", flush=True)
+                return
         self.last[idx] = data
-        self.model.images[str(idx)] = path
+        shown[str(idx)] = path
         self.sent += 1
         self.push(idx, img, push)

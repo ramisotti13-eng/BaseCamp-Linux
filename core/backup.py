@@ -8,7 +8,7 @@ Service `backup`. One zip holds:
 `make` writes it: profiles, pads, pictures and libraries, macros, plugins
 with their settings, hidden files. Left out: `logs/`, `remote_uploads/`,
 `__pycache__`, symlinks, and the private kinds: `remote_devices.json`
-(the paired phones and their tokens), `remote_pairing*` and key or
+(the paired phones and their tokens), `discord.json` (the Discord secret and tokens), `remote_pairing*` and key or
 certificate files. A backup can be passed around without letting anyone
 into the remote access.
 
@@ -70,8 +70,8 @@ RESTART_DELAY = 0.6
 #: Not backed up, not restored: the log, other people's uploads, caches.
 _SKIP_TOP = {"logs", "remote_uploads"}
 _SKIP_ANY = {"__pycache__"}
-#: The remote pairing: never in a zip, never taken from one, kept on restore.
-_PRIVATE_NAMES = {"remote_devices.json"}
+#: The remote pairing and the Discord secrets: never in a zip, never taken from one, kept on restore.
+_PRIVATE_NAMES = {"remote_devices.json", "discord.json"}
 _PRIVATE_PREFIXES = ("remote_pairing",)
 _PRIVATE_SUFFIXES = (".pem", ".key", ".crt", ".p12")
 _DRIVE = re.compile(r"^[A-Za-z]:")

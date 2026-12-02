@@ -145,7 +145,7 @@ const CARDS = {
       const [sr, pr] = await Promise.all([bc.call("displaypad.status"), bc.call("displaypad.list_pages")]);
       const out = [];
       if (sr.ok && sr.settings && sr.settings.brightness != null) {
-        const b = rangeRow("qa-dp-bri", sr.settings.brightness, {
+        const b = rangeRow("qa-dp-bri", sr.settings.brightness, { step: 25,   // the pad has five levels (#124)
           onChange: async (v) => fail(await bc.call("displaypad.set_brightness", { percent: v })) });
         out.push(row(t("qa_brightness"), b.el, "qa-dp-bri"));
       }

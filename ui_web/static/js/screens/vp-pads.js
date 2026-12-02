@@ -16,10 +16,11 @@ import bc from "../bridge.js";
 import { t } from "../i18n.js";
 import { h, icon, clear, toast, makeScope, promptDialog, confirmDialog, modal } from "../ui.js";
 import { frame } from "./dp-common.js";
-import { padGrid, GRID_COLS } from "../pad-grid.js";
+import { padGrid, GRID_COLS, menuKeys, gridIndices } from "../pad-grid.js";
 import { pickFromLibrary } from "../library-picker.js";
+import { openKeyDesigner, designPicture } from "../key-designer.js";
 import { TEXT_DEFAULT, TEXT_FONTS_FALLBACK, textLayer, textButton } from "../key-text.js";
-import { FALLBACK_TYPES, parseTypes, typeLabel, actionForm } from "../key-action-form.js";
+import { FALLBACK_TYPES, parseTypes, typeLabel, actionForm, steamCoverPath } from "../key-action-form.js";
 import { copyKey, clip, pasteAction } from "../key-clipboard.js";
 import * as features from "../features.js";
 import { takeEditRequest } from "../hold.js";
@@ -57,7 +58,8 @@ export async function mount(el, opts) {
   fr.main.classList.add("vpmain");
 
   const askDiscard = () => confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") });
-  const fail = (r) => { toast(t("ui_error", { err: r.error }), "err"); };
+  // A refused command's own message when it has one (dp_error_<code>), else the core's text.
+  const fail = (r) => { const k = r && r.code ? "dp_error_" + r.code : ""; toast(t("ui_error", { err: k && t(k) !== k ? t(k) : r.error }), "err"); };
   const keyNumber = (idx, cols) => Math.floor(idx / GRID_COLS) * cols + (idx % GRID_COLS) + 1;
   const inGrid = (idx, p) => idx != null && Math.floor(idx / GRID_COLS) < p.rows && idx % GRID_COLS < p.cols;
   const keyOf = (idx) => (S.pad && S.pad.keys && S.pad.keys[String(idx)]) || { image: "", text: "", text_style: {}, action: { type: "none", action: "" } };
@@ -130,9 +132,9 @@ export async function mount(el, opts) {
       h("button", { class: "newbtn alt", type: "button", id: "vp-import", "data-f": "import", onclick: importPad },
         icon("import"), t("vp_import_pad")));
     const rows = h("div", { class: "rows" });
-    for (const p of S.pads) {
+    S.pads.forEach((p, i) => {
       const on = p.id === S.sel;
-      rows.append(h("div", { class: "row" + (on ? " on" : "") },
+      const row = h("div", { class: "row many" + (on ? " on" : ""), "data-pad": p.id },   // seven buttons: they go under the name
         h("button", { class: "pick", type: "button", "data-f": "pick" + p.id, "aria-pressed": on ? "true" : "false", onclick: () => selectPad(p.id) },
           h("div", { class: "tile" }, icon("vpad")),
           h("div", { class: "txt" },
@@ -141,13 +143,75 @@ export async function mount(el, opts) {
               S.wins.has(p.id) ? h("span", { class: "winmark", title: t("vp_win_is_open") }, icon("popout"),
                 h("span", { class: "sr-only" }, t("vp_win_is_open"))) : null))),
         h("div", { class: "acts" },
+          moveBtn("up", t("pin_move_up") + ": " + p.name, p.id, -1, i === 0),
+          moveBtn("down", t("pin_move_down") + ": " + p.name, p.id, 1, i === S.pads.length - 1),
+          pinBtn(p),
           bc.remote ? null : iconBtn("popout", S.wins.has(p.id) ? t("vp_win_show") : t("vp_win_open_pad", { name: p.name }), () => openWindow(p.id)),
           iconBtn("export", t("vp_export_pad", { name: p.name }), () => exportPad(p)),
           iconBtn("pencil", t("vp_rename_pad", { name: p.name }), () => renamePad(p)),
-          iconBtn("trash", t("vp_delete_pad", { name: p.name }), () => deletePad(p)))));
-    }
+          iconBtn("trash", t("vp_delete_pad", { name: p.name }), () => deletePad(p))));
+      dragRow(row, p.id);
+      rows.append(row);
+    });
     col.append(rows);
     if (keepFocus) { const f = col.querySelector(`[data-f="${keepFocus}"]`); if (f) f.focus(); }
+  }
+
+  // The order of the pads (vpads.reorder): the home page's card shows the first three, the phone lists them so.
+  function moveBtn(name, label, id, delta, disabled) {
+    const b = iconBtn(name, label, () => movePad(id, delta), disabled);
+    b.setAttribute("data-f", name + id);
+    return b;
+  }
+
+  /** `id` takes the place of the pad `delta` rows away (delta -1 up, 1 down); `to` instead names the pad to land on. */
+  async function movePad(id, delta, to) {
+    const ids = S.pads.map((p) => p.id);
+    const from = ids.indexOf(id);
+    const at = to != null ? ids.indexOf(to) : from + delta;
+    if (from < 0 || at < 0 || at >= ids.length || at === from) return;
+    ids.splice(at, 0, ids.splice(from, 1)[0]);
+    const r = await bc.call("vpads.reorder", { ids });
+    if (!sc.alive) return;
+    if (!r.ok) return fail(r);
+    const by = new Map(S.pads.map((p) => [p.id, p]));
+    S.pads = (Array.isArray(r.ids) ? r.ids : ids).map((i) => by.get(i)).filter(Boolean);
+    renderList();
+  }
+
+  /** On the PC a row can be dragged onto another one to take its place; a phone has the arrow buttons. */
+  function dragRow(row, id) {
+    if (bc.remote) return;
+    row.setAttribute("draggable", "true");
+    row.addEventListener("dragstart", (e) => {
+      try { e.dataTransfer.setData("text/plain", "vpad:" + id); e.dataTransfer.effectAllowed = "move"; } catch (_e) { /* not here */ }
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragend", () => row.classList.remove("dragging"));
+    row.addEventListener("dragover", (e) => { e.preventDefault(); row.classList.add("over"); });
+    row.addEventListener("dragleave", () => row.classList.remove("over"));
+    row.addEventListener("drop", (e) => {
+      e.preventDefault();
+      row.classList.remove("over");
+      let from = "";
+      try { from = e.dataTransfer.getData("text/plain"); } catch (_e) { /* not here */ }
+      if (from.startsWith("vpad:")) movePad(from.slice(5), 0, id);
+    });
+  }
+
+  // "Show on the home page": the pad as a live card there (core/home_pins.py).
+  function pinBtn(p) {
+    const b = iconBtn("house", t("pin_show_on_home") + ": " + p.name, () => togglePin(p), false);
+    b.setAttribute("aria-pressed", p.home ? "true" : "false");
+    b.classList.toggle("on", p.home === true);
+    return b;
+  }
+
+  async function togglePin(p) {
+    const r = await bc.call("vpads.set_home", { pad: p.id, on: p.home !== true });
+    if (!r.ok) return toast(r.code === "too_many_pins" ? t("pin_too_many") : t("ui_error", { err: r.error }), "err");
+    p.home = p.home !== true;
+    renderList();
   }
 
   function iconBtn(name, label, fn, disabled) {
@@ -183,7 +247,10 @@ export async function mount(el, opts) {
         "aria-label": t("vp_tpl_start", { name: tpl.name }), onclick: () => done(tpl) },
         preview,
         h("span", { class: "vp-tpltxt" }, h("span", { class: "nm h" }, tpl.name),
-          h("span", { class: "help" }, tpl.description), sub ? h("span", { class: "sub" }, sub) : null));
+          h("span", { class: "help" }, tpl.description), sub ? h("span", { class: "sub" }, sub) : null,
+          // keys of a switched-off feature are left out: say which, or the description promises keys the pad lacks
+          Array.isArray(tpl.left_out) && tpl.left_out.length
+            ? h("span", { class: "sub vp-tploff" }, t("vp_tpl_left_out", { names: tpl.left_out.map((f) => features.label(f)).join(", ") })) : null));
     };
     return new Promise((resolve) => {
       let dlg = null;
@@ -198,10 +265,18 @@ export async function mount(el, opts) {
     });
   }
 
+  /** "Pad 1", "Pad 2" ...: the first number no pad has yet (the empty pad's name to start from). */
+  function nextPadName() {
+    const taken = new Set((S.pads || []).map((p) => p.name));
+    let n = 1;
+    while (taken.has(t("vp_pad_default", { n }))) n++;
+    return t("vp_pad_default", { n });
+  }
+
   async function newPad() {
     const tpl = await pickTemplate();
     if (!tpl || !sc.alive) return;
-    const name = await askName({ title: t("vp_pad_name_title"), label: t("vp_pad_name_prompt"), value: tpl.id ? tpl.name : "" });
+    const name = await askName({ title: t("vp_pad_name_title"), label: t("vp_pad_name_prompt"), value: tpl.id ? tpl.name : nextPadName() });
     if (!name) return;
     if (S.dirty && !(await askDiscard())) return;
     const r = await bc.call("vpads.create", tpl.id ? { name, template: tpl.id } : { name });
@@ -395,6 +470,9 @@ export async function mount(el, opts) {
     renderMain();
   }
 
+  /** The keys as the pad shows them: while a pop-up menu is open, its tiles (the page is not seen). */
+  const shownKeys = (p) => (p.menu ? menuKeys(p.keys || {}, p.menu, (i) => i, gridIndices(p.rows, p.cols)) : p.keys);
+
   function renderPad() {
     const p = S.pad;
     if (!p) {
@@ -407,11 +485,11 @@ export async function mount(el, opts) {
     const shape = `${p.id}:${p.rows}x${p.cols}`;
     if (!grid || shape !== gridShape) {
       clear(stage);
-      grid = padGrid({ rows: p.rows, cols: p.cols, keys: p.keys, onPress: onTile, onHold: onHoldTile });
+      grid = padGrid({ rows: p.rows, cols: p.cols, keys: shownKeys(p), onPress: onTile, onHold: onHoldTile });
       grid.el.setAttribute("aria-label", t("vp_grid_label", { name: p.name }));
       gridShape = shape;
       stage.append(grid.el);
-    } else grid.update(p.keys);
+    } else grid.update(shownKeys(p));
     for (const b of grid.el.querySelectorAll(".tile")) {
       const idx = Number(b.dataset.idx), k = keyOf(idx);
       const sel = S.edit && S.key != null && idx === S.key && S.keyPage === p.current_page;
@@ -421,7 +499,7 @@ export async function mount(el, opts) {
       b.classList.toggle("assigned", on);
       const old = b.querySelector(".vplbl");
       if (old) old.remove();
-      if (on && !k.image && !k.text && !k.live) b.querySelector(".face").append(h("span", { class: "vplbl", "aria-hidden": "true" }, typeLabel(S.types, k.action.type)));
+      if (on && !p.menu && !k.image && !k.text && !k.live) b.querySelector(".face").append(h("span", { class: "vplbl", "aria-hidden": "true" }, typeLabel(S.types, k.action.type)));
       if (S.edit) b.setAttribute("aria-pressed", sel ? "true" : "false"); else b.removeAttribute("aria-pressed");
     }
   }
@@ -476,6 +554,30 @@ export async function mount(el, opts) {
       out.double = dbl;
     }
     if (Array.isArray(a.actions) && a.actions.length) out.actions = a.actions;
+    if (a.run && Object.keys(a.run).length) out.run = a.run;
+    if (a.type === "popup") {
+      // a menu key: its items, page items by the pad's page id; no double press, states or the like
+      delete out.double;
+      const m = a.menu && typeof a.menu === "object" ? a.menu : {};
+      out.menu = Object.assign({}, m, { items: (Array.isArray(m.items) ? m.items : []).map((x) => {
+        if (!x || x.type !== "page") return x;
+        const pg = pageOf(x.target) || pageOf(x.action);
+        return Object.assign({}, x, { target: pg ? pg.id : MAIN_PAGE, action: pg ? pg.name : x.action });
+      }) });
+      return out;
+    }
+    // The 4.1.2 toggle is two states; the pad has no toggle of its own.
+    const sts = Array.isArray(a.states) && a.states.length >= 2 ? a.states
+      : (a.toggle && typeof a.toggle === "object" && typeof a.toggle.type === "string" ? [{}, a.toggle] : null);
+    if (sts) {
+      out.states = sts.map((x, n) => {
+        if (n === 0 || !x || x.type !== "page") return x;
+        const pg = pageOf(x.target) || pageOf(x.action);
+        return Object.assign({}, x, { target: pg ? pg.id : MAIN_PAGE, action: pg ? pg.name : x.action });
+      });
+      if (Number.isInteger(a.state) && a.state > 0) out.state = a.state;
+      delete out.double;
+    }
     return out;
   }
 
@@ -502,8 +604,24 @@ export async function mount(el, opts) {
     const i = S.key, page = S.keyPage, d = S.draft, k = keyOf(i);
     const n = keyNumber(i, p.cols);
     const touch = () => { S.dirty = true; };
-    const form = actionForm({ types: S.types, value: d.action, pages: p.pages, newPage: false,
-      onChange: () => { d.action = form.value(); touch(); }, onPicture: (path) => picked(path) });
+    // The keys a menu item may be fixed to: every key of the grid but the menu key itself.
+    const menuSlots = [];
+    for (let r = 0; r < p.rows; r++) for (let c = 0; c < p.cols; c++) {
+      const idx = r * GRID_COLS + c;
+      menuSlots.push({ idx, label: t("dp_key_n", { n: keyNumber(idx, p.cols) }) });
+    }
+    const pickPicture = (_cur) => (bc.remote ? pickFromLibrary() : bc.pickFile({ title: t("dp_insp_pick_image"), kind: "image" }));
+    const form = actionForm({ types: S.types, value: d.action, pages: p.pages, newPage: false, states: true,
+      // the fresh list also replaces the screen's own, so the next key (or this one after Apply) shows it too
+      reloadTypes: async () => { const r = await bc.call("displaypad.action_types"); const nt = padTypes(parseTypes(r)); if (r && r.ok) S.types = nt; return nt; },
+      menu: { slots: menuSlots, ownKey: i, picture: { url: (path) => bc.image(path, 112, /\.gif$/i.test(path)), pick: pickPicture,
+        library: bc.remote ? null : () => pickFromLibrary(), design: (cur) => designPicture(cur) } },
+      onChange: () => { d.action = form.value(); touch(); }, onPicture: (path) => picked(path),
+      // A state's picture: a file of the PC, or on a phone one from the library (a pad key picks the same way).
+      statePicture: { url: (path) => bc.image(path, 112, /\.gif$/i.test(path)),
+        pick: (_n, _cur) => (bc.remote ? pickFromLibrary() : bc.pickFile({ title: t("dp_insp_pick_image"), kind: "image" })),
+        library: bc.remote ? null : () => pickFromLibrary(),        // a phone's own pick is the library already
+        design: (_n, cur) => designPicture(cur) } });
 
     // picture
     const thumb = h("div", { class: "thumb" });
@@ -515,11 +633,23 @@ export async function mount(el, opts) {
       clear(thumb);
       if (url) thumb.append(h("img", { src: url, alt: "" }));
       const lay = textLayer(text); if (lay) thumb.append(lay);
+      refreshDesign();
     };
     const picked = (path) => { if (path) { d.image = path; touch(); showThumb(); } };
     const pickBtn = h("button", { class: "btn", type: "button", onclick: async () => picked(await bc.pickFile({ title: t("dp_insp_pick_image"), kind: "image" })) },
       t("dp_insp_pick_image"));
     const libBtn = h("button", { class: "btn", type: "button", onclick: async () => picked(await pickFromLibrary()) }, t("dp_insp_from_library"));
+    // The key designer (and "Edit design" for a picture that was made there).
+    const designBtn = h("button", { class: "btn", type: "button", id: "ins-design", onclick: async () => picked(await openKeyDesigner({})) }, t("kd_open"));
+    const editDesignBtn = h("button", { class: "btn", type: "button", id: "ins-design-edit", hidden: true,
+      onclick: async () => picked(await openKeyDesigner({ spec: editDesignBtn.__spec })) }, t("kd_edit"));
+    const refreshDesign = async () => {
+      const cur = d.image === undefined ? k.image : d.image;
+      const r = typeof cur === "string" && cur ? await bc.call("designer.load", { path: cur }) : null;
+      if (!editDesignBtn.isConnected) return;
+      editDesignBtn.__spec = r && r.ok ? r.spec : null;
+      editDesignBtn.hidden = !editDesignBtn.__spec;
+    };
     const clrBtn = h("button", { class: "btn", type: "button", onclick: () => { d.image = null; touch(); showThumb(); } }, t("dp_insp_clear"));
 
     // The "T" under the picture: text over it, saved by its own OK (as on the DisplayPad).
@@ -536,7 +666,13 @@ export async function mount(el, opts) {
 
     const apply = h("button", { class: "cta inline", type: "button", onclick: async () => {
       apply.disabled = true;
-      const params = { pad: S.sel, key: i, page, action: padAction(form.value()) };
+      const av = form.value();
+      const params = { pad: S.sel, key: i, page, action: padAction(av) };
+      // a Steam launch key without a picture of its own gets the game's cover (never over a picture the user chose)
+      if (av.type === "steam" && d.image === undefined && !k.image) {
+        const cover = await steamCoverPath(av.action);
+        if (cover) { d.image = cover; showThumb(); }
+      }
       if (d.image !== undefined) params.image = d.image || "";
       const r = await bc.call("vpads.set_key", params);
       apply.disabled = false;
@@ -561,7 +697,7 @@ export async function mount(el, opts) {
       h("div", { class: "grid2" },
         form.el,
         h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")),
-          h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), pickBtn, libBtn, clrBtn)))));
+          h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), h("div", { class: "picbtns" }, pickBtn, libBtn, designBtn, editDesignBtn, clrBtn))))));
     showThumb();
   }
 
@@ -570,6 +706,8 @@ export async function mount(el, opts) {
     const p = pasteAction(c, "vpad");
     if (p.error) return toast(t(p.error), "err");
     if (S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
+    const pa = p.action;
+    if (Array.isArray(pa.actions) && pa.actions.some((x, n) => x && x.type === "page" && n < pa.actions.length - 1)) return toast(t("dp_error_page_not_last"), "err");
     const params = { pad: S.sel, key: i, page, action: padAction(p.action) };
     if (c.image) params.image = c.image;
     if (c.kind === "vpad" && c.text) { params.text = c.text.text || ""; params.text_style = c.text.text_style || {}; }
@@ -600,7 +738,7 @@ export async function mount(el, opts) {
   sc.on("vpads.changed", (_t, p) => {
     const what = p && p.what;
     soon("changed", async () => {
-      if (!what || what === "list" || what === "grid") await loadPads();
+      if (!what || what === "list" || what === "grid" || what === "home") await loadPads();
       if (!what || what === "list") await loadWins();
       if (!p || !p.pad || p.pad === S.sel || !S.pad) {
         await loadPad();
@@ -618,7 +756,11 @@ export async function mount(el, opts) {
       if (!S.dirty) renderInspector();
     });
   });
+  // A pop-up menu opened or closed: the grid shows the same as the pad (its tiles, then the page again).
+  sc.on("vpads.menu", (_t, p) => { if (p && p.pad === S.sel) soon("menu", async () => { await loadPad(); renderPad(); }, 0); });
   sc.on("vpads.pressed", (_t, p) => { if (p && p.pad === S.sel && grid) grid.pressed(p.key); });
+  sc.on("vpads.key_progress", (_t, p) => { if (p && p.pad === S.sel && grid) grid.progress(p.key, p.fraction, p.active); });
+  sc.on("vpads.key_flash", (_t, p) => { if (p && p.pad === S.sel && grid) grid.flash(p.key, p); });
   sc.on("vpads.key_error", (_t, p) => { if (p && p.pad === S.sel && grid) grid.failed(p.key); });
   sc.on("vpads.key_live", (_t, p) => {
     if (!p || p.pad !== S.sel || !grid) return;

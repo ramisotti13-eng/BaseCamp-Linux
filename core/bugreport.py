@@ -25,7 +25,7 @@ the firmware only what the Everest Max service has read already.
 
 What is taken out (the point of the feature):
 
-- remote pairing: `remote_devices.json` is not in the zip; a key named like
+- remote pairing: `remote_devices.json` is not in the zip, nor is `discord.json` (secret and tokens); a key named like
   token, secret, password, authorization, cookie, api key, headers, url is
   "<hidden>" wherever it is, whatever the file or the action type, and so is
   a key named exactly "username" (the MQTT login of homeassistant.json);
@@ -72,7 +72,7 @@ MAX_FILES = 400
 
 _SKIP_DIRS = {"logs", "icon_library", "main_library", "displaypad_library",
               "displaypad_fs_library", "remote_uploads", "reports", "__pycache__"}
-_SKIP_FILES = {"remote_devices.json"}
+_SKIP_FILES = {"remote_devices.json", "discord.json"}
 _SKIP_PREFIXES = ("remote_pairing",)
 _SKIP_SUFFIXES = (".pem", ".key", ".crt", ".p12")
 

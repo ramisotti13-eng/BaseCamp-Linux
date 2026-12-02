@@ -20,7 +20,7 @@ stream).
 The HTTP server (ui_web/remote_server.py) asks:
 
     authorize(token)              -> the device, or None
-    redeem(code, name)            -> a new device's token, or None
+    redeem(code, name, client, replace) -> a new device's token, or None
     check(cmd, params, image_ok, device_id)
                                   -> why not, or None
     prepare(cmd, params, device_id)
@@ -340,12 +340,14 @@ class RemoteService(Service):
             urls.append("http://%s.local:%d/pair#%s" % (host, port, code))
         return {"code": code, "expires": got["expires"], "urls": urls}
 
-    def redeem(self, code, name, client=""):
+    def redeem(self, code, name, client="", replace=None):
         """A new device's token for the current code, or None (also while
-        remote access is off). `client` is the caller's address."""
+        remote access is off). `client` is the caller's address; `replace`
+        the token the phone holds from an earlier pairing (that entry is
+        renewed, not doubled)."""
         if not self.settings()["enabled"]:
             return None
-        token = self.pairing.redeem(code, name, client)
+        token = self.pairing.redeem(code, name, client, replace)
         if token is not None:
             self.publish("changed")
         return token

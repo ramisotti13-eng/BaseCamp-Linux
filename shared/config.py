@@ -140,6 +140,7 @@ WINDOW_FILE      = os.path.join(CONFIG_DIR, "window")
 #: "0" when the window should open at its default size every time (as Mountain's Base Camp
 #: does); missing or anything else: the remembered size and position (3.x's behaviour).
 REMEMBER_WINDOW_FILE = os.path.join(CONFIG_DIR, "window_remember")
+ANIMATIONS_FILE = os.path.join(CONFIG_DIR, "key_animations")
 ZONE_FILE        = os.path.join(CONFIG_DIR, "zone_colors.json")
 RGB_FILE         = os.path.join(CONFIG_DIR, "rgb_settings.json")
 PER_KEY_FILE     = os.path.join(CONFIG_DIR, "per_key_colors.json")
@@ -921,6 +922,11 @@ def _load_macropad_actions():
             if i < len(data) and isinstance(data[i], dict):
                 actions[i]["type"] = str(data[i].get("type", "none") or "none")
                 actions[i]["action"] = str(data[i].get("action", "") or "")
+                # step list and run options (4.2), cleaned where they are used
+                if isinstance(data[i].get("actions"), list):
+                    actions[i]["actions"] = [a for a in data[i]["actions"] if isinstance(a, dict)]
+                if isinstance(data[i].get("run"), dict):
+                    actions[i]["run"] = data[i]["run"]
     except Exception:
         pass
     return actions
@@ -1605,6 +1611,36 @@ def _save_displaypad_page_hints(page_id, note=None, keys=None, show=None):
     _save_displaypad_page_record(page_id, rec)
 
 
+def _load_displaypad_page_home(page_id):
+    """Is the page pinned to the home page? A flag on the page's own record
+    (like its note), so deleting the page deletes the pin and a page that
+    later gets the same id starts unpinned."""
+    rec = _load_all_displaypad_pages().get(int(page_id)) or {}
+    return rec.get("home") is True
+
+
+def _save_displaypad_page_home(page_id, on):
+    """Pin or unpin a page: `"home": true` in its record, or the key removed."""
+    page_id = int(page_id)
+    rec = _load_all_displaypad_pages().get(page_id)
+    if rec is None:
+        if not on:
+            return
+        rec = {"id": page_id, "v": 2, "actions": list(_EMPTY_ACTIONS),
+               "buttons": {}, "fullscreen": None, "timeout": None}
+    if on:
+        rec["home"] = True
+    else:
+        rec.pop("home", None)
+    _save_displaypad_page_record(page_id, rec)
+
+
+def _displaypad_home_pages():
+    """The ids of the existing pages that carry the home flag, sorted."""
+    return sorted(pid for pid, rec in _load_all_displaypad_pages().items()
+                  if isinstance(rec, dict) and rec.get("home") is True)
+
+
 def _toolkit_notice_seen(key):
     """Whether the notice about an unsupported CustomTkinter was shown for
     `key` (this application's version and CustomTkinter's) already."""
@@ -2123,6 +2159,21 @@ def load_remember_window():
 
 def save_remember_window(val):
     with open(REMEMBER_WINDOW_FILE, "w") as f:
+        f.write("1" if val else "0")
+
+
+def load_animations():
+    """Whether the keys the app draws itself may move (the weather symbols);
+    default yes. Off, they show their still picture."""
+    try:
+        with open(ANIMATIONS_FILE) as f:
+            return f.read().strip() != "0"
+    except OSError:
+        return True
+
+
+def save_animations(val):
+    with open(ANIMATIONS_FILE, "w") as f:
         f.write("1" if val else "0")
 
 

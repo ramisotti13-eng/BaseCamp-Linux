@@ -20,7 +20,16 @@ import secrets
 import shutil
 import time
 
+from core import key_steps
+from core.devices.displaypad.actions import LIVE_TYPES
+
 log = logging.getLogger("basecamp.core.vpads")
+
+#: The user's order of the pads, next to the pad folders (not an id, so never read as a pad).
+ORDER_FILE = "order.json"
+
+#: Types a state may not have (live keys, the menu key).
+STATE_FORBIDDEN = tuple(LIVE_TYPES) + ("popup",)
 
 MAX_ROWS = 6
 MAX_COLS = 8
@@ -46,6 +55,7 @@ class Pad:
         self.cols = _clamp(cols, 1, MAX_COLS)
         self.pages = pages if pages else {0: {"name": "Main", "keys": {}}}
         self.current_page = 0       # not stored
+        self.home = False           # pinned to the home page (core/home_pins.py)
 
     def in_grid(self, idx):
         row, col = divmod(idx, MAX_COLS)
@@ -70,18 +80,22 @@ class Pad:
         keys = (self.pages.get(page) or {}).get("keys", {})
         return {
             "id": self.id, "name": self.name, "rows": self.rows, "cols": self.cols,
+            "home": self.home,
             "pages": [{"id": i, "name": pg.get("name", "")} for i, pg in sorted(self.pages.items())],
             "current_page": self.current_page,
             "keys": {str(i): self.key(i, page) for i in sorted(keys) if self.in_grid(i)},
         }
 
     def to_json(self):
-        return {
+        out = {
             "id": self.id, "name": self.name, "rows": self.rows, "cols": self.cols,
             "pages": {str(i): {"name": pg.get("name", ""),
                                "keys": {str(k): v for k, v in pg.get("keys", {}).items()}}
                       for i, pg in self.pages.items()},
         }
+        if self.home:
+            out["home"] = True
+        return out
 
     @classmethod
     def from_json(cls, data):
@@ -91,7 +105,9 @@ class Pad:
                              "keys": {int(k): v for k, v in (pg.get("keys") or {}).items()}}
         if 0 not in pages:
             pages[0] = {"name": "Main", "keys": {}}
-        return cls(str(data["id"]), data.get("name"), data.get("rows"), data.get("cols"), pages)
+        pad = cls(str(data["id"]), data.get("name"), data.get("rows"), data.get("cols"), pages)
+        pad.home = data.get("home") is True
+        return pad
 
 
 class PadStore:
@@ -144,6 +160,24 @@ class PadStore:
                 log.warning("virtual pad %s skipped: %s", n, e)
         return pads
 
+    def read_order(self):
+        """The saved order of the pads (ids, as the file has them); [] when
+        there is no readable file."""
+        try:
+            with open(os.path.join(self.root, ORDER_FILE), "r", encoding="utf-8") as f:
+                order = json.load(f).get("order")
+        except (OSError, ValueError, AttributeError):
+            return []
+        return [x for x in order if isinstance(x, str)] if isinstance(order, list) else []
+
+    def write_order(self, ids):
+        os.makedirs(self.root, exist_ok=True)
+        path = os.path.join(self.root, ORDER_FILE)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "order": list(ids)}, f, indent=2)
+        os.replace(tmp, path)
+
     def delete(self, pad_id):
         src = self.pad_dir(pad_id)
         if not os.path.isdir(src):
@@ -159,8 +193,9 @@ class PadPageModel:
     prev_page = 0
     page_timeout = {}       # step 1: no page timeouts on a pad
 
-    def __init__(self, pad):
+    def __init__(self, pad, save=None):
         self.pad = pad
+        self.save = save        # persists the pad (a state change is stored)
 
     @property
     def current_page(self):
@@ -172,6 +207,71 @@ class PadPageModel:
     def get_extra_actions(self, idx):
         extra = self.get_action_dict(idx).get("actions")
         return extra if isinstance(extra, list) else []
+
+    # Steps, run options and states: the semantics of PageModel (Task 3).
+    def get_steps(self, idx):
+        return key_steps.steps_of(self.get_action_dict(idx))
+
+    def get_run_options(self, idx):
+        return key_steps.run_options(self.get_action_dict(idx))
+
+    def get_states(self, idx, page=None):
+        return key_steps.states_of(self.get_action_dict(idx, page), STATE_FORBIDDEN)
+
+    def get_menu(self, idx, page=None):
+        """The cleaned menu of a popup key, None for any other key."""
+        act = self.get_action_dict(idx, page)
+        if not isinstance(act, dict) or act.get("type") != "popup":
+            return None
+        from core import key_menu
+        return key_menu.clean_menu(act.get("menu"), strict=False)
+
+    def current_state(self, idx, page=None):
+        sts = self.get_states(idx, page)
+        if not sts:
+            return 0
+        return key_steps.state_index(self.get_action_dict(idx, page), len(sts))
+
+    def state_steps(self, idx):
+        if not self.get_states(idx):
+            return self.get_steps(idx)
+        return key_steps.state_steps(self.get_action_dict(idx), self.current_state(idx))
+
+    def _write_state(self, idx, page, n):
+        keys = self.pad.pages[page]["keys"]
+        cur = dict(keys.get(idx) or {})
+        entry = dict(cur.get("action") or {})
+        entry["states"] = key_steps.states_of(entry, STATE_FORBIDDEN)
+        entry.pop("toggle", None)
+        if n:
+            entry["state"] = n
+        else:
+            entry.pop("state", None)
+        cur["action"] = entry
+        keys[idx] = cur
+        if self.save is not None:
+            self.save()
+        return n
+
+    def advance_state(self, idx):
+        """Move key idx to its next state (wrapping), stored. None without states."""
+        sts = self.get_states(idx)
+        if not sts:
+            return None
+        return self._write_state(idx, self.current_page, (self.current_state(idx) + 1) % len(sts))
+
+    def set_state(self, idx, want, page=None):
+        """Put key idx of `page` in state `want` (an int or "next"); None for a
+        key without states, StepError("bad_state") out of range."""
+        page = self.current_page if page is None else page
+        sts = self.get_states(idx, page)
+        if not sts:
+            return None
+        if want == "next":
+            want = (self.current_state(idx, page) + 1) % len(sts)
+        if isinstance(want, bool) or not isinstance(want, int) or not 0 <= want < len(sts):
+            raise key_steps.StepError("bad_state", "this key has %d states" % len(sts))
+        return self._write_state(idx, page, want)
 
     # Hold, release and repeat are the DisplayPad's for now: a virtual pad's
     # press comes from a tile or a phone, without a release.

@@ -10,19 +10,30 @@ import * as features from "../features.js";
 // pc: only at the PC, left out on a phone (bc.remote): Companion's and Home Assistant's connections, the plugin installer,
 // remote access, the system check (installing programs) and the Features page.
 // feature: the tab of an optional feature (core/features.py), left out while it is switched off.
+// The core entries first, then the optional ones (a short window shows the first ones without scrolling).
 const TABS = [
   { id: "settings", href: "#/settings", icon: "gear", label: () => t("set_rail_general") },
   { id: "features", href: "#/settings/features", icon: "sliders", label: () => t("feat_rail"), pc: true },
-  { id: "macros", href: "#/settings/macros", icon: "macro", label: () => t("macro_title") },
-  { id: "obs", href: "#/settings/obs", icon: "obs", label: () => "OBS" },
-  { id: "scenes", href: "#/settings/scenes", icon: "bulb", label: () => t("scn_rail"), feature: "scenes" },
-  { id: "effects", href: "#/settings/effects", icon: "wave", label: () => t("fx_rail"), feature: "effects" },
-  { id: "companion", href: "#/settings/companion", icon: "keys", label: () => "Companion", pc: true, feature: "companion" },
-  { id: "homeassistant", href: "#/settings/homeassistant", icon: "house", label: () => "Home Assistant", pc: true, feature: "homeassistant" },
   { id: "plugins", href: "#/settings/plugins", icon: "plug", label: () => t("dp_plugins_group"), pc: true },
   { id: "remote", href: "#/settings/remote", icon: "globe", label: () => t("rset_rail"), pc: true },
   { id: "system", href: "#/settings/system", icon: "wrench", label: () => t("sys_rail"), pc: true },
+  // as the Features page: services, light, keys, other
+  { id: "macros", href: "#/settings/macros", icon: "macro", label: () => t("macro_title") },
+  { id: "obs", href: "#/settings/obs", icon: "obs", label: () => "OBS" },
+  { id: "discord", href: "#/settings/discord", icon: "headset", label: () => "Discord", pc: true, feature: "discord" },
+  { id: "companion", href: "#/settings/companion", icon: "keys", label: () => "Companion", pc: true, feature: "companion" },
+  { id: "homeassistant", href: "#/settings/homeassistant", icon: "house", label: () => "Home Assistant", pc: true, feature: "homeassistant" },
+  { id: "scenes", href: "#/settings/scenes", icon: "bulb", label: () => t("scn_rail"), feature: "scenes" },
+  { id: "effects", href: "#/settings/effects", icon: "wave", label: () => t("fx_rail"), feature: "effects" },
+  { id: "notify_keys", href: "#/settings/notify-keys", icon: "bolt", label: () => t("nk_rail"), feature: "notify_keys" },
+  { id: "downloads", href: "#/settings/downloads", icon: "import", label: () => t("dl_rail"), pc: true, feature: "downloads" },
 ];
+
+/** The number of plugin updates beside the Plugins tab, or null when there are none. */
+function pluginBadge() {
+  const n = shell.state.plugins;
+  return n ? h("span", { class: "bdg inline", title: t(n === 1 ? "plugin_updates_one" : "plugin_updates_many", { n }) }, String(n)) : null;
+}
 
 /** Builds .devpage with the rail; returns {root, col, main}. `withList` adds the middle column. */
 export function frame(el, active, withList) {
@@ -30,7 +41,17 @@ export function frame(el, active, withList) {
   const rail = h("nav", { class: "rail", "aria-label": t("settings_title") },
     TABS.filter((tab) => !(tab.pc && bc.remote) && (!tab.feature || features.on(tab.feature) || tab.id === active)).map((tab) => h("a", { href: tab.href, class: tab.id === active ? "on" : "", "aria-current": tab.id === active ? "page" : null },
       icon(tab.icon), tab.label(),
-      tab.id === "plugins" && shell.state.plugins ? h("span", { class: "bdg inline", title: t(shell.state.plugins === 1 ? "plugin_updates_one" : "plugin_updates_many", { n: shell.state.plugins }) }, String(shell.state.plugins)) : null)));
+      tab.id === "plugins" ? pluginBadge() : null)));
+  // The count follows plugins.updates while the rail is up (#118: it was drawn once, so an update installed on this very
+  // screen left the old number standing until the screen was opened again).
+  const off = shell.onChange(() => {
+    if (!rail.isConnected) { off(); return; }
+    const link = rail.querySelector('a[href="#/settings/plugins"]');
+    if (!link) return;
+    link.querySelectorAll(".bdg").forEach((b) => b.remove());
+    const b = pluginBadge();
+    if (b) link.append(b);
+  });
   const col = withList ? h("section", { class: "col" }) : null;
   const main = h("section", { class: "main setmain" });
   const root = h("div", { class: "devpage" + (withList ? "" : " nocol") }, rail, col, main);

@@ -1,0 +1,19 @@
+Tabler Icons 3.52.0 (MIT licence, see LICENSE), used by the key designer.
+Project: https://github.com/tabler/tabler-icons (tag v3.52.0), https://tabler.io/icons
+Fetched 2026-12-01 from the npm registry (the project publishes its builds there).
+
+tabler-icons.ttf  (unchanged)
+  from https://registry.npmjs.org/@tabler/icons-webfont/-/icons-webfont-3.52.0.tgz
+  tarball sha1   29a3484cbc7ef9347fc68b9f30a883be120538e7
+  tarball sha256 44d285b2f266b807cc864e2d4a831552fa8e6b1b3af38dd407501ea58dfb13ee
+  package/dist/fonts/tabler-icons.ttf sha256 cd4af77212fd4a83679362fb12c7e585078c2498719799d646e50518a5397cc6 (1964868 bytes)
+
+tabler-icons.json  (generated from package/icons.json: the outline icons only, 5491, each with its
+  code point (styles.outline.unicode), category and tags, sorted by name, compact JSON)
+  from package/icons.json of https://registry.npmjs.org/@tabler/icons/-/icons-3.52.0.tgz
+  tarball sha1   3e8656c1c96f6f035e1258d69d44919a458bda29
+  tarball sha256 626620c7d42afd2f294fba167ce4653b5cb946336d186b4991c70b700e5616af
+  package/icons.json sha256 35e6bc84a8b95fca74e2d56979ddf8974a51015e4f96da8aec42030b9cb1d200
+
+LICENSE  (unchanged, identical in both tarballs)
+  package/LICENSE sha256 b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db

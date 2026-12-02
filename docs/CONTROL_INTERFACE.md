@@ -119,8 +119,11 @@ takes them too. A few:
 | `displaypad.list_pages` | none | `pages: [{id, name}]`, `current` |
 | `displaypad.switch_page` | `page`, `hints` | like `dp_page`, but waits until the switch has been made |
 | `displaypad.press_key` | `key` (0-11) | runs what the key on the page on the pad does |
-| `displaypad.keys` | `page` (optional) | `page`, `keys: [{idx, image, shown, action, hint}]` (`shown`: the picture on the pad, a toggle key's second one while it is in that state) |
-| `displaypad.set_action` | `key`, `type`, `action`, `page`, `target`, `double`, `extra`, `hint`, `hold`, `release`, `repeat`, `toggle` | one key's action (and its hint for the page box). `toggle` {type, action, image?} gives it a second state (any type but `page`; `false` removes it): a press runs the action of the state it is in and flips to the other state and its picture |
+| `displaypad.keys` | `page` (optional) | `page`, `keys: [{idx, image, shown, action, state, states, running, text, hint}]` (`shown`: the picture on the pad, the picture of the state the key is in; `state`: the state it is in; `states`: how many states it has, 0 for none; `running`: a step list of the key runs now) |
+| `displaypad.set_action` | `key`, `type`, `action`, `page`, `target`, `double`, `extra`, `hint`, `hold`, `release`, `repeat`, `toggle`, `states`, `run`, `menu` | one key's action (and its hint for the page box). `extra` is the step list after the key's own action, `run` its options and `states` the states of the key, see "Step lists and states" below. `toggle` {type, action, image?} is the 4.1.2 form of two states (`false` removes it): it is read as `states [{}, {...}]` and saved as `states`. Refused with a `code`: `bad_step`, `too_many_steps`, `bad_delay`, `page_not_last`, `bad_states`, `bad_state_type`, `states_with_live` |
+| `displaypad.set_state` | `key`, `state` (a number or `"next"`), `page` (optional) | `page`, `key`, `state`, `count`: puts a key with states in that state (its picture follows). Refused with a `code`: `no_states`, `bad_state` |
+| `displaypad.close_menu` | none | `closed`: closes the open pop-up menu (reason `key`) |
+| `displaypad.menu_templates` | none | `templates: [{id, label, available, menu}]` (ids `pc_info`, `media`, `outputs`, `obs`): menus the editor starts from; a template without anything to offer (no sound outputs, OBS not connected) is `available: false` |
 | `displaypad.set_image` | `key` (or `idx`), `path` (none: take the picture away), `page` | `page`, `key`, `image`: a key's picture from a file, any page |
 | `displaypad.action_types` | none | `types: [{id, label_key, label, kind, options, ...}]`, `secondary`, `double`: what a key can do, for an editor |
 | `bugreport.preview` | none | `files: [{name, size, kind, note}]`, `total`: what a bug report zip holds (report.txt, logs, cleaned settings) |
@@ -143,10 +146,10 @@ takes them too. A few:
 | `everest_max.set_keybinding` | `key` (the key's SDK number, e.g. 126 Pause), `function`, `value`, `mods` | binds a key like the key binding screen (`function` "default" sets it back); written to the keyboard at once (job `keymap`); refuses a 13th key for the app with `code: no_free_fkey` |
 | `everest_max.key_functions` | none | the functions and their choices |
 | `everest_max.set_dkey_text` | `button` (0-3), `text` ({text, pos, font, size_pt, bold, italic, underline, color} or null) | text over D1-D4's picture, written with it |
-| `profiles.list` | `device` (`everest_max`, `makalu`, `displaypad`) | `profiles: [{id, name, picture_url, program}]`, `active`, `limit` |
+| `profiles.list` | `device` (`everest_max`, `makalu`, `displaypad`) | `profiles: [{id, name, picture_url, program, program_mode, game_mode}]` (`program_mode`: `run` while the program runs, `focus` while its window has the focus), `active`, `limit` |
 | `profiles.activate` | `device`, `id` or `name` | switches like the Profile page (`profiles.activated` event); the device follows, the Everest Max's pictures in the background |
 | `profiles.create` / `duplicate` / `rename` / `delete` / `reset` | `device`, `id`, `name` | the Profile page's actions |
-| `profiles.set_program` / `set_picture` | `device`, `id`, `path` (none: remove) | program trigger and picture |
+| `profiles.set_program` / `set_picture` | `device`, `id`, `path` (none: remove); `set_program` also `mode` (`run` or `focus`; left as it is when not given; code `bad_mode`) | program trigger and its mode (`{id, program, program_mode}`), and picture. A `focus` rule is followed only while the feature `profile_focus` is on (core/platform/focus_watch.py); a change of the focus counts after 400 ms |
 | `profiles.set_game_mode` | `device`, `id`, `options` `{lock_super, dnd, scene}` (all off: remove) | game mode extras of a profile (`game_mode.*` below) |
 | `profiles.export` / `import` | `device`, `id`, `path` | a `.bcprofile` file; `import` also takes a 3.x profile folder. From a phone both need the shell box (a profile holds commands, headers, passwords and its program as they are) |
 | `macros.names` | none | `names: {id: name}` |
@@ -163,9 +166,11 @@ Virtual pads and remote access (4.0):
 | `vpads.templates` | none | `templates: [{id, name, description, rows, cols, pages, keys}]`, the ready-made pads (media, obs, homeassistant, timers, streaming); `keys` is the first page as a preview, pictures as data URLs, texts in the PC's language |
 | `vpads.create` | `name`, `rows` (1-6, default 3), `cols` (1-8, default 4), `template` (optional, an id from `vpads.templates`) | `pad`. With a template the grid comes from it, and an empty `name` gives the template's name. An unknown id is an error |
 | `vpads.rename` / `delete` | `pad`, `name` | a pad's name; or remove it |
+| `vpads.reorder` | `ids` | `ids`: the pads in the order given (kept in `order.json` next to the pad folders; unknown or doubled ids are dropped, pads left out follow in their old order). `vpads.list` returns that order; event `vpads.changed {pad: "", what: "list"}` |
 | `vpads.set_grid` | `pad`, `rows`, `cols` | the grid size |
-| `vpads.keys` | `pad`, `page` (optional, default the current one) | the pad with that page's keys |
-| `vpads.set_key` | `pad`, `key`, `page`, `image`, `text`, `text_style`, `action` | sets what is given of one key (`action` is an object with a `type`, as `displaypad.set_action`; `text_style` keeps only `font` (a known family), `pos`, `color` (white, black or #rrggbb), `size_pt` (6 to 18), `bold`, `italic`, `underline`) |
+| `vpads.keys` | `pad`, `page` (optional, default the current one) | the pad with that page's keys (a key with states also has `state`, `states` (the count) and `shown`, the picture of its state) |
+| `vpads.set_key` | `pad`, `key`, `page`, `image`, `text`, `text_style`, `action` | sets what is given of one key (`action` is an object with a `type`, as `displaypad.set_action`; `text_style` keeps only `font` (a known family), `pos`, `color` (white, black or #rrggbb), `size_pt` (6 to 18), `bold`, `italic`, `underline`). `action` may carry `actions` (the step list), `run` and `states`, see "Step lists and states"; the pictures of states are copied into the pad's folder; refused with the codes of `displaypad.set_action` |
+| `vpads.set_state` | `pad`, `key`, `state` (a number or `"next"`), `page` (optional) | `pad`, `key`, `state`, `count`; refused with `no_states` or `bad_state` |
 | `vpads.clear_key` | `pad`, `key`, `page` | empties a key |
 | `vpads.press` | `pad`, `key` | runs the key's action (chains and double press as on the DisplayPad) |
 | `vpads.switch_page` | `pad`, `page` | makes a page the current one |
@@ -326,7 +331,104 @@ a page:
 ```
 
 This is honoured by both dispatchers, the in-process DisplayPad handler and the
-Everest Max action daemon.
+Everest Max action daemon. Since 4.2 the chain is a step list: each step may
+wait first, see "Step lists and states" below.
+
+## Step lists and states
+
+**Steps with pauses.** A key runs its own action (step 0, no pause), then the
+steps of its `actions` list in order. A step is `{type, action, target?, delay_ms?}`;
+`delay_ms` (0 to 60000, stored only when above 0) is the pause before that step.
+The pauses run on the core scheduler, so nothing blocks. At most 19 steps follow
+the key's own action (20 in all); steps of type `none` are dropped; a `page`
+step may only be the last one (a command that breaks one of these is refused, a
+file from before 4.2 may hold anything and runs as written). A key without any
+pause runs all its steps at once, as it always did.
+
+`run` holds the options, stored only when not the default: `again` is `"ignore"`
+(default, a press while the list runs does nothing) or `"restart"` (the running
+list stops and starts again); `on_error` is `"go_on"` (default) or `"stop"` (a
+step that fails stops the rest; the key flashes red either way). A page switch,
+editing or clearing the key stops its running list.
+
+```json
+{
+  "type": "shell", "action": "obs-cli scene Starting",
+  "actions": [
+    {"type": "obs", "action": "scene:Live", "delay_ms": 2000},
+    {"type": "keypress", "action": "ctrl+m", "delay_ms": 500},
+    {"type": "page", "action": "Stream", "target": "Stream"}
+  ],
+  "run": {"again": "restart", "on_error": "stop"}
+}
+```
+
+**States.** A key with `states` (2 to 8, all of them in the list) has several
+states. `states[0]` holds only `{"name"?}`: state 0 is the key's own `type`,
+`action`, `actions` and picture. `states[n]` (n of 1 and more) is `{type, action,
+actions?, target?, image?, name?}` and `image` is shown while the key is in that
+state (the key's own picture when it has none). `state` is the one the key is in
+(stored only when not 0). A press runs the steps of that state and moves on to
+the next, after the last back to 0. A live type (`clock pc_info timer stopwatch
+counter status`) and `popup` may not be a state or have states; a key with
+states has no `double`, `hold`, `release` or `repeat`. An old `toggle` key
+(4.1.2) is read as two states and written as `states` and `state` only when its
+key is saved. The `set_state` action type (value JSON `{"page"?, "key"?, "state":
+N | "next"}`; page and key default to the current page and the pressed key)
+puts another key in a state, for scripts and other keys.
+
+Virtual pads use the same shapes (`vpads.set_key`'s `action`, `vpads.set_state`) and publish
+`vpads.key_state {pad, page, key, state, count}` and `vpads.key_progress {pad, page, key, fraction, active, source}`.
+`macropad.set_action` takes `steps` (the list after the key's own action, `null` keeps the
+stored one) and `run`; the MacroPad has no states.
+
+Events: `displaypad.key_state {page, idx, state, count}` when a key with states
+moved; `displaypad.key_progress {page, idx, fraction, active, source}`: the one
+progress ring of a key, for a running step list (`source` "steps") and for a
+playing sound (`source` "sound") alike. `active` false = no ring (`fraction`
+null); `fraction` 0.0 to 1.0, or null with `active` true for a sound of unknown
+length (the whole ring). While a sound plays on a key its ring wins over the
+step list's; the list's ring is back when the sound ends. The pad draws the ring
+on the key; the views draw it themselves from the event.
+
+## Pop-up menu keys
+
+A key of type `popup` (in the editor: "Menu") opens up to 11 items on the keys around it, on
+the same page. Its `menu` object:
+
+```json
+{"type": "popup", "action": "",
+ "menu": {"items": [{"type": "pc_info", "action": "cpu"}, {"type": "url", "action": "https://example.org", "text": "Docs", "image": "/path/d.png"}],
+          "place": "nearest", "close_on_choice": true, "timeout_s": 8}}
+```
+
+- `items`: 0 to 11, each `{type, action, actions?, target?, image?, text?, slot?}`; any type but
+  `popup` (a menu cannot open a menu). `text` at most 40 characters, drawn at the bottom of the
+  tile. `slot` (a key index: DisplayPad 0 to 11, virtual pad `row * 8 + col`) only with `place` `fixed`.
+- `place`: `nearest` (the default: the items fill the keys around the menu key, nearest first:
+  the key below or above, then left and right, then the corners, then further away) or `fixed`
+  (an item with a `slot` takes that key, the rest fill what is left nearest first). Items that
+  do not fit are not shown.
+- `close_on_choice` (default true) and `timeout_s` (0 to 60, default 8, 0 = never; every press
+  inside the menu starts it again).
+- A `popup` key has no `double`, `hold`, `release`, `repeat` or `states`.
+- Refused with a `code`: `nested_menu`, `too_many_items`, `bad_timeout`, `bad_slot`, `bad_text`,
+  `bad_menu` and the step codes of an item's `actions`.
+
+While a menu is open the pad shows only its tiles: the menu key as an X, the items, every other
+key dark. A press on a key goes to the menu, never to the page below it, from the pad and from
+a phone alike: an item runs (and closes the menu, unless it draws itself, like a clock, a
+counter or PC info, or `close_on_choice` is off), the menu key closes it, a dark key does
+nothing. The menu also closes on a page switch, when the page is edited, and when the pad goes
+dark, locks, is given to Companion or disconnects; a page is then not painted over by it.
+Items that draw themselves keep their own state (a counter item counts apart from a counter
+key of the page).
+
+Events: `displaypad.menu {page, key, open, reason?, slots?}` and `vpads.menu {pad, page, key,
+open, reason?, slots?}`. `slots` (on open) maps key index to item index; `reason` (on close) is
+one of `key choice timeout page edited lock dark given gone stop`. `displaypad.keys` and
+`vpads.keys` carry a `menu: {key, slots: {"<idx>": {item, type, text, shown|image, live?}}}`
+while a menu is open on that page.
 
 ## Redefine-key action (#18)
 
@@ -595,10 +697,77 @@ Only live writes; nothing is saved to the config or to a device:
 Notifications are read by `core/platform/notifications.py`: a monitor
 connection to the session bus (`BecomeMonitor`) for `Notify` calls. Only the
 app name and the urgency hint are read; summary and body are skipped by their
-length, never decoded, logged or kept. Do not disturb: KDE's `Inhibited`
+length, never decoded, logged or kept. A second mode (`details=True`) is used
+only by the notification keys (`core/notify_keys.py`) while their switch is on:
+mode `icon` (a rule shows the app's icon) reads the icon name and the `desktop-entry`
+hint and still skips summary and body by length; mode `text` (a rule has a text
+condition) decodes summary and body (at most 1000 characters
+each, cut before decoding), matched in memory and dropped;
+the image hints are never read. Do not disturb: KDE's `Inhibited`
 property, else GNOME's `show-banners`. The sound level comes from `parec` (or
 `pw-record`) of the default sink's monitor, 8 kHz mono, RMS per 50 ms; after
 8 s of silence the devices are restored.
+
+## Notification keys (`notify_keys.*`)
+
+Off by default (Features switch `notify_keys`, "later" on Windows). All class menu; `get` and `status` are reads.
+`notify_keys.json`: `{"dnd": true, "rules": [RULE]}`, at most 20 rules. RULE: `id` (6 hex, made when missing),
+`name` (40), `enabled`, `app` (100; "" or "*" is any app), `text` (100, "" = none; a case-insensitive substring of
+summary and body), `effect` (`flash`, `icon`, `page`), `target`, `color` (`#rrggbb`), `picture` (a file, "" = the
+app's icon), `seconds` (1..60), `back_s` (0..600). TARGET: `{"device": "displaypad", "page": name or "", "key": 0..11}`
+or `{"device": "vpad", "pad": "p<8 hex>", "page": int or null, "key": int}`; a `page` effect needs a page.
+
+| Command | Parameters | Reply |
+|---|---|---|
+| `notify_keys.get` | none | `settings` (rules with `problem` `page_missing` / `pad_missing` when the target is gone), `status` |
+| `notify_keys.set` | `rules`, `dnd` (each optional) | as `get`; refused with code `bad_rule`, `bad_target`, `bad_color`, `bad_effect`, `too_many_rules` |
+| `notify_keys.status` | none | `watcher` (off, connecting, watching, refused, unavailable, unsupported), `seen` (app names), `fired` (last 10: rule id and time) |
+| `notify_keys.test` | `rule` (index) | `ok`; code `locked` while the PC is locked |
+
+Events: `notify_keys.changed {settings}`, `notify_keys.state {status}`; the pads publish `displaypad.key_flash {page, idx,
+color | image, ms}` and `vpads.key_flash {pad, key, color | image, ms}` (`image` a PNG data URL of the 102x102 tile).
+A phone must name a rule picture it may see (`image_ok`). Privacy: the notification text is matched in memory and dropped;
+it is never logged, stored, published or sent to a phone. Every matching rule fires at most once per 2 s, at most 5
+effects a second in all; a newer effect on a key replaces the running one; notifications of our own app (any of the
+brand names, "basecamp") never match. The watcher decodes summary and body only while an enabled rule has a text
+condition; an icon rule alone reads just the icon name and desktop entry. The app's icon is a theme icon NAME looked up as PNG; paths, URIs
+and the `image-data` hint are never read; without a PNG a letter tile is drawn.
+
+## Downloads (`downloads.*`)
+
+Off by default (Features switch `downloads`). All PC only (a phone is refused). The index is `packs.json` in the plugins
+repository (`https://raw.githubusercontent.com/ramisotti13-eng/basecamp-plugins/main/packs.json`):
+
+```json
+{"format": "basecamp-packs", "version": 1,
+ "packs": [{"id": "media", "kind": "icons", "name": "Media icons", "description": "...", "author": "...",
+            "version": "1.0.0", "file": "packs/media/media.zip", "size": 1234, "sha256": "<64 hex>",
+            "preview": "packs/media/preview.png", "preview_sha256": "<64 hex>", "license": "MIT",
+            "min_app": "4.2.0", "count": 40}]}
+```
+
+`kind` is `icons` (a zip of pictures, `count` pictures) or `pad` (a `.bcpad`, with `rows`, `cols` and `commands`). `id` is
+`[a-z0-9][a-z0-9_-]{1,47}`; `file` is `packs/<id>/<name>.zip` or `.bcpad`, `preview` `packs/<id>/<name>.png`; sizes are
+capped (icons 64 MB, pads 64 MB, index and preview 512 kB), at most 200 entries; an entry that is not valid is dropped.
+The tool `tools/build_packs_index.py --repo <checkout> [--check]` writes it.
+
+Only the repository's raw host and path are ever reached (also on a redirect); every file is checked against the size
+and sha256 of the index. Icon packs are unpacked by base file name only, as library packs with the id `dl:<id>` and a
+manifest carrying `version` and `download`; a folder of that name that is not ours is never replaced (the pack goes
+into `<name> (<id>)`). A pad becomes a new virtual pad, without its commands unless `with_commands`.
+
+| Command | Parameters | Reply |
+|---|---|---|
+| `downloads.list` | `refresh` (bool) | `packs` (rows: the entry without `file`, `sha256`, `preview_sha256`, plus `installed`: `no`, `yes`, `update`, and `too_new`), `fetched_at`; blocking, the index is cached for 10 minutes |
+| `downloads.preview` | `id` | `data`: a PNG data URL (at most 256 px), checked against `preview_sha256` |
+| `downloads.install` | `id`, `with_commands` (bool), `wait` (bool) | a job (`started`), or with `wait` the result `{result}` (pad: `pad`, `name`, `commands`, `stripped`) |
+| `downloads.remove` | `id` | `removed`; a pad is deleted on the pads screen (`removed: false`, `code: "pad"`) |
+| `downloads.job` / `downloads.cancel` | none | job state / `cancelled` |
+
+Events: `downloads.progress {stage: download | check | install, pct}`, `downloads.changed {result}`,
+`downloads.error {code, message}`. Error codes: `network`, `not_found`, `changed` (the file or the index differs from
+what the list showed: reload the list; the file is deleted, nothing installed), `too_large`, `bad_package`, `no_images`,
+`no_space`, `busy`, `cancelled`, `unknown_pack`, `too_new`, `bad_index`, `off`, `failed`.
 
 ## Game mode (`game_mode.*`)
 
@@ -611,3 +780,108 @@ Off by default. `game_mode.json`: `{"enabled": false}`. The options are per prof
 | `game_mode.status` | none | `status` |
 
 Events: `game_mode.state {active, games, results}`, `game_mode.changed {settings}`.
+
+## Discord (`discord.*`)
+
+Off by default (feature `discord`, Settings > Features). Keys that mute, deafen,
+push to talk, join and leave a voice channel in the Discord app on this PC,
+through Discord's local RPC (a Unix socket on Linux, a named pipe on Windows).
+The user registers a Discord application once (the settings page has the
+guide); its client id and secret and the tokens live only in
+`CONFIG_DIR/discord.json` (mode 0600), never in a reply, event, backup, bug
+report or on a phone.
+
+The key action type is `discord` (`core/discord_keys.py`); `action` is JSON:
+
+| Value | Meaning |
+|---|---|
+| `{"op": "mute"}` | toggle the microphone mute |
+| `{"op": "deafen"}` | toggle deafen |
+| `{"op": "ptt"}` | push to talk: the press unmutes; its `release` action is `{"type": "discord", "action": "{\"op\":\"ptt_end\"}"}`, which mutes again (the editor stores both). On a phone (a tap) the two run at once, so it does nothing useful there |
+| `{"op": "join", "channel_id": "<17 to 20 digits>", "name": "General"}` | join a voice channel (`name` is only shown) |
+| `{"op": "leave"}` | leave the voice channel |
+
+Lost releases: `ActionRunner.cancel_holds()` runs a held key's release on a page
+switch; `DiscordService` mutes again after `PTT_MAX_MS` (120 s) without a
+`ptt_end`; quitting while a push to talk is held mutes first. `ptt_end` restores
+the mute state it found when the push to talk began.
+
+A `mute`, `ptt` or `deafen` key shows the state as a status key of the kinds
+`discord_mute` and `discord_deaf` (red while muted; grey while Discord is not
+there). They are fed by `discord.changed`, never polled.
+
+| Command | Class | Reply |
+|---|---|---|
+| `discord.config` | PC only | `{client_id, secret_set, authorized, user, redirect_uri}` |
+| `discord.set_config {client_id?, client_secret?}` | PC only | the same; `"<hidden>"` or no secret keeps it; a new client id forgets the authorisation |
+| `discord.authorize` | PC only | `{started: true}` (only while the state is `needs_auth`; the result arrives as `discord.changed`) |
+| `discord.logout` | PC only | `state`; forgets tokens and user |
+| `discord.state` | pads, a read | `{status, message, mute, deaf, channel}` |
+| `discord.channels` | pads, a read | `{guilds: [{id, name, channels: [{id, name}]}]}` (voice channels only) |
+
+`status`: `off` (feature off), `no_app` (no client id and secret), `searching`
+(Discord not found, retrying after 1, 2, 4 ... 30 s), `needs_auth`,
+`authorizing`, `ready`, `error` (`message` `bad_client_id`). Event
+`discord.changed {status, message, mute, deaf, channel}` (no user name, no
+secret).
+
+Where Discord is looked for, `N` = 0 to 9 each: `$XDG_RUNTIME_DIR/discord-ipc-N`,
+`$XDG_RUNTIME_DIR/app/com.discordapp.Discord/discord-ipc-N` (Flatpak),
+`$XDG_RUNTIME_DIR/app/*/discord-ipc-N` (other Flatpaks, e.g. Vesktop),
+`$XDG_RUNTIME_DIR/snap.discord/discord-ipc-N`, then `$TMPDIR`, `$TMP`,
+`$TEMP` and `/tmp`; Windows: `\\.\pipe\discord-ipc-N`. The first Discord that
+accepts the saved authorisation wins; one logged in as another account is
+closed and the next tried. The only network call is the OAuth token exchange
+(`https://discord.com/api/oauth2/token`, redirect URI `http://localhost`).
+
+## Steam (`steam.*`)
+
+Off by default (feature `steam`, Settings > Features). Local Steam files only
+(`core/steam.py`): no Web API, no account, nothing online. The key action type
+is `steam` (`core/steam_keys.py`); `action` is JSON:
+
+| Value | Meaning |
+|---|---|
+| `{"op": "launch", "app": "<appid>"}` | starts the game (`steam://rungameid/<appid>` through the desktop's opener); `app` is digits only |
+| `{"op": "now"}` | a live key: the cover of the running game and its play time (`h:mm`, under an hour `n min`); nothing running: a card "No game". A press does nothing |
+
+A profile's program may be `steam:<appid>`: the profile switches while that
+game runs (a `reaper ... SteamLaunch AppId=<id>` process of this user on Linux,
+`RunningAppID` in the registry on Windows). `profiles.set_program` refuses a
+`steam:` value that is not digits.
+
+| Command | Class | Reply |
+|---|---|---|
+| `steam.games {force?}` | pads, a read | `{steam, games: [{appid, name, picture}]}`; `steam` is false when no Steam folder exists; sorted by name, tools (Proton, runtimes) left out |
+| `steam.picture {appid, kind}` | pads | `{path}`; `kind` is `cover` or `header`; the picture is copied into the DisplayPad library as `steam_<appid>_<kind>.png` (204 x 204), only Steam's cache is read |
+| `steam.state` | pads, a read | `{on, appid, name, since, installed}` |
+
+Event `steamkeys.changed {appid, name, since}` (`since`: epoch seconds of the
+game's start, from the reaper process's start time; where there is none, the
+time it was first seen). The service looks every 3 s, and only while a "now"
+key is shown.
+
+## Home page cards (`home.*`)
+
+DisplayPad pages and virtual pads can be pinned to the home page, on the PC and
+on the phone, as live cards. The pin is a flag on the thing itself: `"home":
+true` in the page's record and in the virtual pad's `pad.json`. Deleting the
+page or pad deletes the pin, a page that later gets the same id starts
+unpinned, and an imported `.bcpad` is never pinned (an export carries no pin).
+Only the order is a file of its own, `home_pins.json`
+(`{"version": 1, "order": ["dp:3", "vp:p1a2b3c4d"]}`, at most 64 entries). No
+Features switch. At most 12 cards; one more is refused with code
+`too_many_pins`.
+
+| Command | Class | Reply |
+|---|---|---|
+| `displaypad.set_home {page, on}` | pads | `{page, home}`; `no_page` for a page that does not exist |
+| `vpads.set_home {pad, on}` | pads | `{pad, home}` |
+| `home.pins` | pads, a read | `{pins: [...]}`: a page `{id: "dp:3", kind: "dp", page, name, rows: 2, cols: 6, on_pad, present, given}`, a pad `{id: "vp:p1a2b3c4d", kind: "vp", pad, name, rows, cols, given}`; ordered by the order file, the rest after it (pages by id, pads by name) |
+| `home.set_order {order}` | pads | the same as `home.pins`; unknown and doubled ids are dropped |
+
+`displaypad.list_pages` rows and `vpads.list` rows carry `home`. Event
+`home.changed {}` whenever a pin or the order changed (a phone hears it).
+`on_pad` says the page is the one on the pad; a click on a key of its card
+presses it (`displaypad.press_key {key, remote: true}`), a card of another page
+offers "Show on the pad" (`displaypad.switch_page`) and presses nothing.

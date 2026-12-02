@@ -23,7 +23,8 @@ The page's methods (JsApi, and the same names on Bridge):
     pick_file(opts)          -> a path or None; opts {title, kind: image|any}
     open_external(url)       -> True when an http(s) URL was handed to the
                                 system browser
-    win_minimize(), win_toggle_maximize(), win_close()
+    win_minimize(), win_toggle_maximize(), win_close(), win_set_geometry(x, y, w, h), win_report_maximized(b),
+    win_geometry(), win_move(x, y)
                              -> True when there was a window to do it to
     ready()                  -> the page's event listener is in place
 
@@ -501,12 +502,12 @@ class Bridge:
     # The file picker, links, the window.
 
     def pick_file(self, opts=None):
-        """A path the user picked, or None. opts: {title, kind: image|any|folder|save,
+        """A path the user picked, or None. opts: {title, kind: image|any|folder|save|sound,
         name: the suggested file name of a save dialog}."""
         opts = opts if isinstance(opts, dict) else {}
         if self._picker is None:
             return None
-        kind = opts.get("kind") if opts.get("kind") in ("image", "any", "folder", "save") else "image"
+        kind = opts.get("kind") if opts.get("kind") in ("image", "any", "folder", "save", "sound") else "image"
         args = [str(opts.get("title") or ""), kind]
         if kind == "save":
             args.append(os.path.basename(str(opts.get("name") or "")))
@@ -554,11 +555,64 @@ class Bridge:
     def win_minimize(self):
         return self._window_do("minimize")
 
-    def win_toggle_maximize(self):
-        return self._window_do("toggle_maximize")
+    def win_toggle_maximize(self, filled=None):
+        """`filled`: the page's view of whether the window fills the screen (#127)."""
+        w = self._window
+        fn = getattr(w, "toggle_maximize", None) if w is not None else None
+        if fn is None:
+            return False
+        try:
+            if filled is None:
+                fn()
+            else:
+                fn(bool(filled))
+        except Exception:
+            log.exception("window toggle_maximize failed")
+            return False
+        return True
+
+    def win_report_maximized(self, filled):
+        """The page saw the window fill (or leave) the screen's work area."""
+        return self._window_call("report_maximized", bool(filled))
+
+    def win_geometry(self):
+        """[x, y, w, h] in the toolkit's coordinates, or None."""
+        return self._window_call("geometry", default=None)
+
+    def win_move(self, x, y):
+        """The top bar's drag (js/window-drag.js)."""
+        try:
+            x, y = int(x), int(y)
+        except (TypeError, ValueError):
+            return False
+        return bool(self._window_call("move_to", x, y))
+
+    def _window_call(self, what, *args, default=False):
+        w = self._window
+        fn = getattr(w, what, None) if w is not None else None
+        if fn is None:
+            return default
+        try:
+            return fn(*args)
+        except Exception:
+            log.exception("window %s failed", what)
+            return default
 
     def win_close(self):
         return self._window_do("close")
+
+    def win_set_geometry(self, x, y, w, h):
+        """Move and size the window (the page's edge handles, #123)."""
+        w_ = self._window
+        fn = getattr(w_, "set_geometry", None) if w_ is not None else None
+        if fn is None:
+            return False
+        try:
+            x, y, w, h = int(x), int(y), int(w), int(h)
+            return bool(fn(x, y, w, h))
+        except Exception:
+            log.exception("window set_geometry failed")
+            return False
 
 
 class _WindowHandle:
@@ -613,11 +667,23 @@ class JsApi:
     def win_minimize(self):
         return self._bridge.win_minimize()
 
-    def win_toggle_maximize(self):
-        return self._bridge.win_toggle_maximize()
+    def win_toggle_maximize(self, filled=None):
+        return self._bridge.win_toggle_maximize(filled)
+
+    def win_report_maximized(self, filled):
+        return self._bridge.win_report_maximized(filled)
+
+    def win_geometry(self):
+        return self._bridge.win_geometry()
+
+    def win_move(self, x, y):
+        return self._bridge.win_move(x, y)
 
     def win_close(self):
         return self._bridge.win_close()
+
+    def win_set_geometry(self, x, y, w, h):
+        return self._bridge.win_set_geometry(x, y, w, h)
 
     def ready(self):
         return self._bridge.ready()
@@ -625,4 +691,5 @@ class JsApi:
 
 #: The page's methods, as JsApi has them.
 JS_METHODS = ("call", "image", "pick_file", "open_external", "win_minimize",
-              "win_toggle_maximize", "win_close", "ready")
+              "win_toggle_maximize", "win_close", "win_set_geometry", "win_report_maximized",
+              "win_geometry", "win_move", "ready")

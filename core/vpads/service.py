@@ -33,6 +33,7 @@ actions, live keys and plugin frames stay off while it is given.
 """
 import copy
 import filecmp
+import logging
 import os
 import re
 import secrets
@@ -40,6 +41,8 @@ import shutil
 import threading
 import time
 
+from core import key_menu, key_steps, key_tree, sound_files
+from core.key_ring import RingBoard, event_payload as ring_payload
 from core.commands import CommandError
 from core.devices.displaypad.actions import (
     ActionRunner, DispatcherActionEnv, parse_set_key,
@@ -56,8 +59,13 @@ from core.vpads.live_keys import clock_view, pc_view
 #: Key types with a live look (timer, stopwatch, counter, status, clock, PC info);
 #: a Spotify key has one only for its song_info op (kind "spotify").
 LIVE_KINDS = COUNT_KINDS + ("status",) + live_keys.KINDS
-from core.vpads.model import MAX_COLS, MAX_NAME, MAX_ROWS, Pad, PadPageModel, PadStore
+#: Weather, next calendar event and countdown: drawn in the core (core/livekeys/draw.py).
+INFO_KINDS = ("weather", "calendar", "countdown")
+from core.vpads.model import (
+    MAX_COLS, MAX_NAME, MAX_ROWS, STATE_FORBIDDEN, Pad, PadPageModel, PadStore)
 
+
+log = logging.getLogger("basecamp.core.vpads")
 
 PICTURE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "BMP")
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -130,9 +138,12 @@ class VpadsService(Service):
         self.env = env or VpadsEnv(self._dispatcher)
         self._pads = None           # id -> Pad, read on first use
         self._runners = {}          # id -> ActionRunner
+        self._rings = RingBoard()   # (pad id, key) -> the ring that shows (steps, sound)
         self._now = clock or time.time
         self.live = KeyStates(app.scheduler, now=self._now, play=play or play_sound,
                               on_finish=self._live_finished)
+        self._gif_cache = {}        # weather key's GIF view by what it shows
+        self._anim_on = None        # the setting "Animations on keys", read once
         self._live_sent = {}        # (pad, page, key) -> (time, text, state) last sent
         self._live_handle = None
         self.plugin_sync = None     # callable(): the plugins' services follow the shown keys
@@ -142,6 +153,7 @@ class VpadsService(Service):
         self._given_url = {}        # (pad, key) -> Companion's last picture, a data URL
         self._given_sent = {}       # same -> when it was sent
         self._given_wait = {}       # same -> scheduler handle of a send that waits
+        self._menus = {}            # pad id -> MenuHost (pop-up menu keys, core/key_menu.py)
 
     # ── Plumbing ──────────────────────────────────────────────────────────────
 
@@ -176,8 +188,27 @@ class VpadsService(Service):
 
     def _all(self):
         if self._pads is None:
-            self._pads = {p.id: p for p in self.store.list()}
+            found = {p.id: p for p in self.store.list()}
+            self._pads = {i: found[i] for i in self._repair(self.store.read_order(), found)}
         return self._pads
+
+    @staticmethod
+    def _repair(ids, known):
+        """`ids` made a full order of `known` (ids): doubled, odd and unknown ids
+        dropped, pads the list does not name appended in their old order."""
+        out = []
+        for i in ids if isinstance(ids, (list, tuple)) else []:
+            if isinstance(i, str) and i in known and i not in out:
+                out.append(i)
+        return out + [i for i in known if i not in out]
+
+    def _save_order(self, strict=False):
+        try:
+            self.store.write_order(list(self._all()))
+        except OSError as e:
+            if strict:
+                raise CommandError("the order of the pads could not be saved: %s" % e) from None
+            log.warning("the order of the pads was not saved: %s", e)
 
     def _pad(self, pad_id):
         pad = self._all().get(pad_id) if isinstance(pad_id, str) else None
@@ -220,6 +251,10 @@ class VpadsService(Service):
     def start(self):
         self._status_unsub = self.app.bus.subscribe("statuskeys.changed", self._status_event)
         self._spotify_unsub = self.app.bus.subscribe("spotifykeys.changed", self._spotify_event)
+        self._feed_unsub = self.app.bus.subscribe("livekeys.changed", self._feed_event)
+        self._steam_unsub = self.app.bus.subscribe("steamkeys.changed", self._steam_event)
+        self._sound_unsub = self.app.bus.subscribe("sounds.playing", self._sounds_event)
+        self._anim_unsub = self.app.bus.subscribe("settings.animations_changed", self._animations_event)
         self.app.scheduler.call_soon(self._status_report)
         # The saved clock and PC info keys run from the start: until now the
         # tick began with the first edit or press, and a pad window restored
@@ -227,6 +262,10 @@ class VpadsService(Service):
         self.app.scheduler.call_soon(self._live_tick)
 
     def stop(self):
+        unsub = getattr(self, "_anim_unsub", None)
+        if unsub is not None:
+            unsub()
+            self._anim_unsub = None
         unsub = getattr(self, "_status_unsub", None)
         if unsub is not None:
             unsub()
@@ -235,12 +274,34 @@ class VpadsService(Service):
         if unsub is not None:
             unsub()
             self._spotify_unsub = None
+        unsub = getattr(self, "_steam_unsub", None)
+        if unsub is not None:
+            unsub()
+            self._steam_unsub = None
+        unsub = getattr(self, "_sound_unsub", None)
+        if unsub is not None:
+            unsub()
+            self._sound_unsub = None
+        unsub = getattr(self, "_feed_unsub", None)
+        if unsub is not None:
+            unsub()
+            self._feed_unsub = None
+        lf = self.app.service("livekeys")
+        if lf is not None:
+            lf.set_shown("vp", {})
+            lf.set_countdowns("vp", {}, None)
         hub = self.app.service("statuskeys")
         if hub is not None:
             hub.set_shown("vp", set())
         sp = self.app.service("spotifykeys")
         if sp is not None:
             sp.set_shown("vp", False)
+        st = self.app.service("steamkeys")
+        if st is not None:
+            st.set_shown("vp", False)
+        for host in list(self._menus.values()):
+            host.close("stop")
+        self._menus.clear()
         for r in self._runners.values():
             r.cancel_double_clicks()
         self._runners.clear()
@@ -255,15 +316,76 @@ class VpadsService(Service):
             self._live_handle = None
         self.live.clear()
 
+    # ── The progress ring of a playing sound (core/sound_keys.py) ──────────
+    # A pad view draws the ring itself from vpads.key_progress; nothing goes
+    # to a device from here.
+
+    def _sounds_event(self, _topic, payload):
+        files = dict((payload or {}).get("files") or {})
+        self.app.scheduler.call_soon(self._sound_progress, files)
+
+    def _sound_progress(self, files):
+        """`sounds.playing` {file: fraction | None}: the sound's ring on the
+        sound keys of every pad's current page, off again when a key's sound
+        has ended (vpads.key_progress, see core/key_ring.py). Scheduler thread."""
+        from core import sound_keys
+        want = {}
+        for pad in self._all().values():
+            page = pad.current_page
+            keys = (pad.pages.get(page) or {}).get("keys", {})
+            for idx in keys:
+                if not pad.in_grid(idx):
+                    continue
+                f = sound_keys.key_file(pad.key(idx, page)["action"])
+                if f is not None and f in files:
+                    want[(pad.id, idx)] = f
+        for (pid, idx), f in want.items():
+            self._ring_update(pid, idx, "sound", True, files[f])
+        for pid, idx in [k for k in self._rings.keys_of("sound") if k not in want]:
+            self._ring_update(pid, idx, "sound", False, None)
+
+    def _ring_update(self, pid, idx, source, active, fraction):
+        """One ring per key: tell the pad views what shows now."""
+        before, after = self._rings.update((pid, idx), source, active, fraction)
+        if before == after:
+            return
+        pad = self._all().get(pid)
+        self.publish("key_progress", pad=pid, page=pad.current_page if pad else None, key=idx,
+                     **ring_payload(after, before[0] if before else source))
+
     # ── Live keys: timer, stopwatch, counter ────────────────────────────
 
-    def _live_keys(self, pad, page=None):
-        """[(idx, kind, value)] of the timer, stopwatch and counter keys of a
-        page (the current one by default)."""
+    def _open_menu(self, pad, page=None):
+        """The OpenMenu of `pad` when it is open on `page` (the current one by
+        default), else None."""
+        host = self._menus.get(pad.id)
+        m = host.current if host is not None else None
+        if m is None or m.page != (pad.current_page if page is None else page):
+            return None
+        return m
+
+    def _live_keys(self, pad, page=None, menu=True):
+        """[(idx, kind, value)] of the live keys of a page (the current one
+        by default): timer, stopwatch, counter, clock, PC info, status and
+        song info keys. While a menu is open on that page (and `menu`), the
+        live items of the menu at their keys instead: the page is not seen."""
         page = pad.current_page if page is None else page
         out = []
         if self._given(pad.id):
             return out          # Companion draws this pad
+        m = self._open_menu(pad, page) if menu else None
+        if m is not None:
+            for idx, n in sorted(m.slots.items()):
+                item = m.menu["items"][n]
+                if item.get("type") in LIVE_KINDS:
+                    out.append((idx, item["type"], str(item.get("action") or "")))
+                elif item.get("type") == "spotify" and is_song_info(item.get("action")):
+                    out.append((idx, "spotify", str(item.get("action") or "")))
+                elif self._discord_kind(item):
+                    out.append((idx, "status", status_value(self._discord_kind(item))))
+                elif self._steam_now(item):
+                    out.append((idx, "steam", ""))
+            return out
         for idx in sorted((pad.pages.get(page) or {}).get("keys", {})):
             if not pad.in_grid(idx):
                 continue
@@ -272,20 +394,70 @@ class VpadsService(Service):
                 out.append((idx, act["type"], str(act.get("action") or "")))
             elif act.get("type") == "spotify" and is_song_info(act.get("action")):
                 out.append((idx, "spotify", str(act.get("action") or "")))
+            elif self._discord_kind(act):
+                out.append((idx, "status", status_value(self._discord_kind(act))))
+            elif self._steam_now(act):
+                out.append((idx, "steam", ""))
         return out
 
-    def _live_view(self, pad, idx, kind, value, page=None):
+    @staticmethod
+    def _steam_now(action):
+        """A "Steam now playing" key: drawn here as a picture, like the
+        weather keys."""
+        if not isinstance(action, dict) or action.get("type") != "steam":
+            return False
+        from core import steam_keys
+        return steam_keys.is_now(action.get("action"))
+
+    @staticmethod
+    def _discord_kind(action):
+        """The status kind a Discord key (mute, deafen, push to talk) is
+        drawn as, else None: it is a status key to every viewer."""
+        if not isinstance(action, dict) or action.get("type") != "discord":
+            return None
+        from core import discord_keys
+        return discord_keys.state_kind(action.get("action"))
+
+    def _kid(self, pad, idx, page=None, menu=True):
+        """The id a timer, stopwatch or counter key keeps its state under: a
+        slot of the open menu on that page has its item's own id, so an item
+        counter counts apart from the page's counter on the same key."""
+        page = pad.current_page if page is None else page
+        m = self._open_menu(pad, page) if menu else None
+        if m is not None and idx in m.slots:
+            return ("vpm", pad.id, page, m.key, m.slots[idx])
+        return ("vp", pad.id, page, idx)
+
+    def _live_view(self, pad, idx, kind, value, page=None, menu=True):
         page = pad.current_page if page is None else page
         if kind == "status":
             return self._status_view(value)
         if kind == "spotify":
             return self._spotify_view()
+        if kind == "steam":
+            return self._steam_view()
         if kind == "clock":
             return clock_view(self._now(), live_keys.clock_options(value))
         if kind == "pc_info":
             name = live_keys.pc_name(value)
             return pc_view(name, self._pc.get(name))
-        return self.live.view(("vp", pad.id, page, idx), kind, value)
+        if kind in INFO_KINDS:
+            opts = live_keys.info_options(kind, value)
+            data, now, animate = self._feed_data(opts.get("feed")), self._now(), self._animations()
+            tr = lambda k: self._tr(k, k)                                    # noqa: E731
+            if kind != "weather" or not animate:
+                return live_keys.info_view(kind, opts, data, now, tr, animate=animate)
+            # The GIF costs 8 pictures and an encode: built once per change of
+            # the data, not at every one second tick of a clock key.
+            from core.livekeys import draw
+            sig = (value, repr(data), draw._weather_state(data, now)[0], tr("lk_loading"))
+            hit = self._gif_cache.get(sig)
+            if hit is None:
+                if len(self._gif_cache) > 32:
+                    self._gif_cache.clear()
+                hit = self._gif_cache[sig] = live_keys.info_view(kind, opts, data, now, tr, animate=True)
+            return hit
+        return self.live.view(self._kid(pad, idx, page, menu), kind, value)
 
     @staticmethod
     def _extra(kind, view):
@@ -298,6 +470,8 @@ class VpadsService(Service):
             return {"kind": "clock", "sub": view["sub"], "style": view["style"]}
         if kind == "pc_info":
             return {"kind": "pc_info", "sub": view["sub"], "pct": view["pct"]}
+        if kind in INFO_KINDS or kind == "steam":
+            return {"kind": "frame", "frame": view["frame"]}
         return {}
 
     # ── Live keys: PC info (one sampler, read once a second) ─────────────
@@ -344,19 +518,109 @@ class VpadsService(Service):
     def _status_report(self):
         """Tell the state sources which kinds the shown pages have (status
         keys), and whether one shows a song info key."""
-        kinds, song = set(), False
+        kinds, song, game = set(), False, False
         for pad in self._all().values():
             for _idx, kind, value in self._live_keys(pad):
                 if kind == "status":
                     kinds.add(parse_status(value)["kind"])
                 elif kind == "spotify":
                     song = True
+                elif kind == "steam":
+                    game = True
         hub = self.app.service("statuskeys")
         if hub is not None:
             hub.set_shown("vp", {k for k in kinds if k})
         sp = self.app.service("spotifykeys")
         if sp is not None:
             sp.set_shown("vp", song)
+        st = self.app.service("steamkeys")
+        if st is not None:
+            st.set_shown("vp", game)
+        self._info_report()
+
+    # ── Live keys: weather, calendar, countdown (core/livekeys) ─────────────
+
+    def _feed_data(self, feed_id):
+        lf = self.app.service("livekeys")
+        return lf.data(feed_id) if lf is not None and feed_id else None
+
+    def _info_report(self):
+        """Tell the livekeys service which feeds the shown pages need (a
+        calendar's source goes to the service only) and every countdown key of
+        every page ("<pad>:<page>:<key>"), shown or not."""
+        lf = self.app.service("livekeys")
+        if lf is None:
+            return
+        need, items = {}, {}
+        for pad in self._all().values():
+            for idx, kind, value in self._live_keys(pad):
+                if kind in ("weather", "calendar"):
+                    o = live_keys.info_options(kind, value)
+                    if o["feed"]:
+                        need[o["feed"]] = ({"kind": "weather", "lat": o["lat"], "lon": o["lon"]} if kind == "weather"
+                                           else {"kind": "calendar", "source": o["source"]})
+            if self._given(pad.id):
+                continue
+            for page, pd in pad.pages.items():
+                for idx, key in (pd.get("keys") or {}).items():
+                    act = key.get("action") if isinstance(key, dict) else None
+                    if isinstance(act, dict) and act.get("type") == "countdown" and pad.in_grid(int(idx)):
+                        o = live_keys.info_options("countdown", act.get("action"))
+                        if o["epoch"] is not None:
+                            items["%s:%s:%s" % (pad.id, page, idx)] = {"at": o["epoch"], "sound": o["sound"]}
+        lf.set_shown("vp", need)
+        lf.set_countdowns("vp", items, self._countdown_zero)
+
+    def _animations(self):
+        """The setting "Animations on keys" (on when the settings service is not there)."""
+        if self._anim_on is None:
+            st = self.app.service("settings")
+            try:
+                self._anim_on = bool(st.animations()) if st is not None else True
+            except Exception:
+                return True
+        return self._anim_on
+
+    def _animations_event(self, _topic, _payload):
+        """Switched: the weather keys go out again, as a GIF or as the still PNG."""
+        if not self.app.scheduler.in_scheduler_thread():
+            self.app.scheduler.call_soon(self._animations_event, _topic, _payload)
+            return
+        self._anim_on = None
+        for pad in self._all().values():
+            for idx, kind, value in self._live_keys(pad):
+                if kind == "weather":
+                    self._send_live(pad, idx, kind, value)
+
+    def _feed_event(self, _topic, payload):
+        if not self.app.scheduler.in_scheduler_thread():
+            self.app.scheduler.call_soon(self._feed_event, _topic, payload)
+            return
+        feed = (payload or {}).get("feed")
+        for pad in self._all().values():
+            for idx, kind, value in self._live_keys(pad):
+                if kind in ("weather", "calendar") and live_keys.info_options(kind, value).get("feed") == feed:
+                    self._send_live(pad, idx, kind, value)
+        self._live_arm()
+
+    def _countdown_zero(self, key_id):
+        """A countdown key reached zero (on the scheduler): run the steps of its
+        "also on press" chain once; the key flashes when its page is shown."""
+        try:
+            pad_id, page, idx = key_id.rsplit(":", 2)
+            pad = self._all()[pad_id]
+            page, idx = int(page), int(idx)
+            act = pad.key(idx, page)["action"]
+        except (ValueError, KeyError, CommandError):
+            return
+        from core.devices.displaypad.actions import ZERO_SKIP
+        from core.livekeys import zero
+        zero.run_steps(self.app.scheduler, zero.steps_of(act, ZERO_SKIP), lambda t, v: self._dispatcher().run(
+            t, v, owner="vpads", on_error=lambda _m, p=pad.id, i=idx: self.app.scheduler.call_soon(
+                self.publish, "key_error", pad=p, key=i)))
+        if page == pad.current_page and self._open_menu(pad, page) is None:   # under an open menu the key is a menu tile
+            self._send_live(pad, idx, "countdown", str(act.get("action") or ""))
+            self._live_arm()
 
     # ── Live keys: song info (core/spotify_keys.py) ──────────────────────
 
@@ -369,6 +633,33 @@ class VpadsService(Service):
         up = bool(st.get("running")) and bool(st.get("title") or st.get("artist"))
         return {"text": (st.get("title") if up else "") or "Spotify", "state": "on" if up else "off",
                 "sub": st.get("artist", "") if up else "", "cover": st.get("cover", "") if up else ""}
+
+    # ── Live keys: Steam now playing (core/steam_keys.py) ────────────────
+
+    def _steam_state(self):
+        hub = self.app.service("steamkeys")
+        return hub.state() if hub is not None else {}
+
+    def _steam_view(self):
+        """The key as a picture, as the DisplayPad draws it."""
+        from core.devices.displaypad.live import render_steam_key
+        from core.livekeys import draw
+        st = self._steam_state()
+        since = st.get("since") if st.get("appid") else None
+        none = self._tr("steam_none", "No game")
+        secs = None if since is None else max(0.0, self._now() - since)
+        img = render_steam_key(st.get("cover") if since is not None else None, st.get("name") or "", secs, none)
+        return {"kind": "frame", "text": st.get("name") or none, "state": "", "frame": draw.png_data_url(img)}
+
+    def _steam_event(self, _topic, _payload):
+        if not self.app.scheduler.in_scheduler_thread():
+            self.app.scheduler.call_soon(self._steam_event, _topic, _payload)
+            return
+        for pad in self._all().values():
+            for idx, kind, value in self._live_keys(pad):
+                if kind == "steam":
+                    self._send_live(pad, idx, kind, value)
+        self._live_arm()
 
     def _spotify_event(self, _topic, _payload):
         if not self.app.scheduler.in_scheduler_thread():
@@ -473,7 +764,7 @@ class VpadsService(Service):
 
     def _live_key(self, pad, idx, op, kind, value):
         """A live key of `pad` was pressed or double pressed."""
-        kid = ("vp", pad.id, pad.current_page, idx)
+        kid = self._kid(pad, idx)
         (self.live.press if op == "press" else self.live.reset)(kid, kind, value)
         self._send_live(pad, idx, kind, value)
         self._live_arm()
@@ -483,7 +774,7 @@ class VpadsService(Service):
         if pad is None or kid[2] != pad.current_page:
             return              # a page nobody looks at: the sound is enough
         for idx, kind, value in self._live_keys(pad):
-            if idx == kid[3]:
+            if self._kid(pad, idx) == kid:
                 self._send_live(pad, idx, kind, value)
         self._live_arm()
 
@@ -499,12 +790,24 @@ class VpadsService(Service):
             self._pc_at = None
         for pad in self._all().values():
             for idx, kind, value in self._live_keys(pad):
-                kid = ("vp", pad.id, pad.current_page, idx)
+                kid = self._kid(pad, idx)
                 if kind in ("status", "spotify"):
+                    continue
+                if kind == "steam":
+                    st = self._steam_state()
+                    if st.get("appid") and st.get("since") is not None:
+                        d = 60.0 - max(0.0, now - st["since"]) % 60.0     # the play time shows minutes
+                        delay = d if delay is None else min(delay, d)
                     continue
                 if kind == "clock":
                     d = live_keys.next_clock_change(now, live_keys.clock_options(value))
                     delay = d if delay is None else min(delay, d)
+                    continue
+                if kind in INFO_KINDS:
+                    opts = live_keys.info_options(kind, value)
+                    d = live_keys.info_next_change(kind, opts, self._feed_data(opts.get("feed")), now)
+                    if d is not None:
+                        delay = d if delay is None else min(delay, d)
                     continue
                 if kind == "pc_info":
                     d = self.PC_GAP if self._pc_at is None else min(
@@ -658,6 +961,7 @@ class VpadsService(Service):
             except OSError as e:
                 raise CommandError("the pad could not be created: %s" % e) from None
             self._all()[pad.id] = pad
+            self._save_order()
             self._changed(pad, "list")
             if template:
                 self._changed(pad, "keys")
@@ -727,6 +1031,20 @@ class VpadsService(Service):
         from core import features
         return features.is_on(templates.TEMPLATE_FEATURES.get(template), self.app)
 
+    def _template_left_out(self, template):
+        """The switched-off features whose keys a template leaves out: the
+        Media template promised mute keys for the microphone and the speaker
+        and quietly made none while the status keys were off."""
+        from core import features
+        built = templates.build(template, self._obs_scenes())
+        off = set()
+        for _plain, _label, keys in built["pages"]:
+            for key in keys.values():
+                fid = features.feature_of_type(key["action"].get("type"))
+                if fid and not features.is_on(fid, self.app):
+                    off.add(fid)
+        return sorted(off)
+
     def templates(self):
         """The ready-made pads, for the picker: id, name, description, grid,
         page names and the first page's keys as the pad grid shows them
@@ -744,7 +1062,8 @@ class VpadsService(Service):
                     keys[str(idx)] = self._preview_key(key)
                 out.append({"id": tid, "name": spec["name"], "description": self._tr(desc_label, desc),
                             "rows": spec["rows"], "cols": spec["cols"],
-                            "pages": [p for p, _k in spec["pages"]], "keys": keys})
+                            "pages": [p for p, _k in spec["pages"]], "keys": keys,
+                            "left_out": self._template_left_out(tid)})
             return {"templates": out}
         return self._on_scheduler(run)
 
@@ -756,6 +1075,8 @@ class VpadsService(Service):
         kind = act["type"]
         if kind == "status":
             out["live"] = self._status_view_off(act["action"])
+        elif self._discord_kind(act):
+            out["live"] = self._status_view_off(status_value(self._discord_kind(act)))
         elif kind == "spotify" and is_song_info(act["action"]):
             out["live"] = {"text": "Spotify", "state": "off", "kind": "spotify", "sub": "", "cover": ""}
         elif kind in COUNT_KINDS:
@@ -798,6 +1119,50 @@ class VpadsService(Service):
             self._changed(p, "list")
         self._on_scheduler(run)
 
+    def reorder(self, ids):
+        """Put the pads in the order of `ids`. A list with unknown or doubled
+        ids, or one that leaves pads out, is repaired (the pads it does not
+        name follow in their old order), not refused; only a non list is.
+        Returns {ids}, the order now."""
+        if not isinstance(ids, (list, tuple)):
+            raise CommandError("ids must be a list of pad ids")
+
+        def run():
+            pads = self._all()
+            order = self._repair(ids, pads)
+            if order != list(pads):
+                before = list(pads.items())
+                for i in order:
+                    pads[i] = pads.pop(i)
+                try:
+                    self._save_order(strict=True)
+                except CommandError:
+                    pads.clear()
+                    pads.update(before)         # not saved: the order stays as it was
+                    raise
+                self.publish("changed", pad="", what="list")
+            return {"ids": order}
+        return self._on_scheduler(run)
+
+    def set_home(self, pad, on):
+        """Pin a pad to the home page, or take it off (core/home_pins.py)."""
+        if not isinstance(on, bool):
+            raise CommandError("on must be true or false")
+
+        def run():
+            p = self._pad(pad)
+            if on and not p.home:
+                hub = self.app.service("home")
+                if hub is not None and hub.count() >= hub.MAX_PINS:
+                    raise CommandError("at most %d cards on the home page" % hub.MAX_PINS,
+                                       code="too_many_pins")
+            p.home = on
+            self._save(p)
+            self._changed(p, "home")
+            self.bus.publish("home.changed")
+            return {"pad": p.id, "home": on}
+        return self._on_scheduler(run)
+
     def delete(self, pad):
         def run():
             p = self._pad(pad)
@@ -805,10 +1170,14 @@ class VpadsService(Service):
                 self.store.delete(p.id)
             except OSError as e:
                 raise CommandError("the pad could not be deleted: %s" % e) from None
+            host = self._menus.pop(p.id, None)
+            if host is not None:
+                host.close("stop")
             r = self._runners.pop(p.id, None)
             if r is not None:
                 r.cancel_double_clicks()
             del self._all()[p.id]
+            self._save_order()
             for kid in [k for k in self.live.keys if k[1] == p.id]:
                 self.live.drop(kid)
             self._live_arm()
@@ -824,6 +1193,10 @@ class VpadsService(Service):
                 raise CommandError("the grid is 1 to %d rows and 1 to %d columns"
                                    % (MAX_ROWS, MAX_COLS))
             p.rows, p.cols = r, c
+            host = self._menus.get(p.id)
+            if host is not None:
+                host.close("edited")
+                host.set_geometry(p.rows, p.cols, MAX_COLS)
             self._save(p)
             self._changed(p, "grid")
         self._on_scheduler(run)
@@ -833,13 +1206,19 @@ class VpadsService(Service):
             p = self._pad(pad)
             pg = None if page is None else self._page(p, page)
             d = p.as_dict(pg)
-            for idx, kind, value in self._live_keys(p, d["current_page"] if pg is None else pg):
+            for idx, kind, value in self._live_keys(p, d["current_page"] if pg is None else pg, menu=False):
                 view = self._live_view(p, idx, kind, value,
-                                       d["current_page"] if pg is None else pg)
+                                       d["current_page"] if pg is None else pg, menu=False)
                 d["keys"].setdefault(str(idx), p.key(idx, pg))
                 d["keys"][str(idx)]["live"] = dict({"text": view["text"], "state": view["state"]},
                                                    **self._extra(kind, view))
             cur = d["current_page"] if pg is None else pg
+            for k, kd in d["keys"].items():
+                sts = key_steps.states_of(kd.get("action") or {}, STATE_FORBIDDEN)
+                if sts:
+                    n = key_steps.state_index(kd["action"], len(sts))
+                    kd["state"], kd["states"] = n, len(sts)
+                    kd["shown"] = (sts[n].get("image") if n else "") or kd.get("image", "")
             if self._given(p.id):
                 d["companion"] = True
                 comp = self.app.service("companion")
@@ -854,8 +1233,27 @@ class VpadsService(Service):
                         d["keys"].setdefault(str(idx), p.key(idx, cur))
                         d["keys"][str(idx)]["live"] = {"text": "", "state": "", "kind": "frame",
                                                        "frame": url}
+            m = self._open_menu(p, cur)
+            if m is not None and not self._given(p.id):
+                d["menu"] = self._menu_view(p, m)
             return d
         return self._on_scheduler(run)
+
+    def _menu_view(self, pad, m):
+        """The open menu as `keys` tells it: the menu key and, per key, its item."""
+        live = {idx: (kind, value) for idx, kind, value in self._live_keys(pad)}
+        slots = {}
+        for idx, n in sorted(m.slots.items()):
+            item = m.menu["items"][n]
+            e = {"item": n, "type": item.get("type"), "image": item.get("image", ""),
+                 "text": item.get("text", "")}
+            if idx in live:
+                kind, value = live[idx]
+                view = self._live_view(pad, idx, kind, value)
+                e["live"] = dict({"text": view["text"], "state": view["state"]},
+                                 **self._extra(kind, view))
+            slots[str(idx)] = e
+        return {"key": m.key, "slots": slots}
 
     def pictures(self):
         """Every image path the pads use that lies inside that pad's own
@@ -875,6 +1273,8 @@ class VpadsService(Service):
                         if isinstance(k, dict) and k.get("image"):
                             found.append(k["image"])
                         act = k.get("action") if isinstance(k, dict) else None
+                        if isinstance(act, dict):
+                            found.extend(key_tree.pictures(act))
                         if isinstance(act, dict) and act.get("type") == "status":
                             opts = parse_status(act.get("action"))
                             found.extend(x for x in (opts["on"], opts["off"]) if x)
@@ -948,12 +1348,35 @@ class VpadsService(Service):
             if text_style is not None:
                 cur["text_style"] = clean_text_style(text_style)
             if action is not None:
+                try:
+                    act = key_steps.check_key_action(dict(action),
+                                                        forbidden_state_types=STATE_FORBIDDEN)
+                except key_steps.StepError as e:
+                    raise CommandError("set_key: %s" % e, code=e.code) from None
+                act = key_tree.map_pictures(act, lambda v: self._adopt_image(p, v))
+                if act.get("states"):
+                    old = (cur.get("action") or {}) if isinstance(cur.get("action"), dict) else {}
+                    try:
+                        n = int(act.get("state", old.get("state")) or 0)
+                    except (TypeError, ValueError):
+                        n = 0
+                    act["state"] = min(max(n, 0), len(act["states"]) - 1)
+                    if not act["state"]:
+                        act.pop("state")
+                else:
+                    act.pop("state", None)
                 # "<hidden>" (a phone's edit) keeps the stored secret
-                cur["action"] = keep_secrets(dict(action), cur.get("action"))
+                cur["action"] = keep_secrets(dict(act), cur.get("action"))
                 if cur["action"].get("type") == "status":
                     cur["action"] = self._status_adopt(p, cur["action"])
+            if pg == p.current_page:
+                self._close_menu(p, "edited")
             p.pages[pg]["keys"][idx] = cur
             self._save(p)
+            if action is not None and pg == p.current_page:
+                r = self._runners.get(p.id)
+                if r is not None:
+                    r.cancel_run(idx)
             self._changed(p, "keys")
         self._on_scheduler(run)
 
@@ -962,8 +1385,14 @@ class VpadsService(Service):
             p = self._pad(pad)
             idx = self._key(p, key)
             pg = p.current_page if page is None else self._page(p, page)
+            if pg == p.current_page:
+                self._close_menu(p, "edited")
             p.pages[pg]["keys"].pop(idx, None)
             self._save(p)
+            if pg == p.current_page:
+                r = self._runners.get(p.id)
+                if r is not None:
+                    r.cancel_run(idx)
             self._changed(p, "keys")
         self._on_scheduler(run)
 
@@ -973,21 +1402,123 @@ class VpadsService(Service):
         r = self._runners.get(pad.id)
         if r is None:
             r = ActionRunner(
-                PadPageModel(pad), self.app.scheduler, self.env,
+                PadPageModel(pad, save=lambda p=pad: self._save(p)), self.app.scheduler, self.env,
                 switch_page=lambda page, _hints, p=pad: self._go(p, page),
                 set_key=lambda action_json, idx, p=pad: self._runner_set_key(p, action_json, idx))
             r.flash_error = lambda idx, p=pad: self.publish("key_error", pad=p.id, key=idx)
             r.live_key = lambda idx, op, kind, value, p=pad: self._live_key(p, idx, op, kind, value)
             r.status_toggle = self._status_toggle
+            r.toggled = lambda idx, p=pad: self._state_changed(p, idx)
+            r.progress = lambda run_key, idx, fraction, p=pad: self._progress(p, run_key, idx, fraction)
+            r.set_state = lambda value_json, idx, p=pad: self._runner_set_state(p, value_json, idx)
+            r.popup = lambda idx, p=pad: self._popup(p, idx)
             self._runners[pad.id] = r
         return r
+
+    # ── Pop-up menus ──────────────────────────────────────────────────────────
+
+    def _host(self, pad):
+        host = self._menus.get(pad.id)
+        if host is None:
+            host = self._menus[pad.id] = key_menu.MenuHost(
+                self.app.scheduler,
+                on_open=lambda m, p=pad: self._menu_opened(p, m),
+                on_close=lambda m, reason, p=pad: self._menu_closed(p, m, reason),
+                run_item=lambda m, idx, n, item, p=pad: self._menu_item(p, m, idx, item),
+                rows=pad.rows, cols=pad.cols, stride=MAX_COLS)
+        return host
+
+    def _close_menu(self, pad, reason):
+        host = self._menus.get(pad.id)
+        return host.close(reason) if host is not None else False
+
+    def _popup(self, pad, idx):
+        """A key of type popup ran (ActionRunner.popup): open its menu, or
+        close it when it is the one already open. Not on a given pad."""
+        if self._given(pad.id) or pad.id not in self._all():
+            return
+        host = self._host(pad)
+        host.set_geometry(pad.rows, pad.cols, MAX_COLS)
+        m = host.current
+        if m is not None and m.page == pad.current_page and m.key == idx:
+            host.close("key")
+            return
+        model = PadPageModel(pad)
+        cfg = model.get_menu(idx)
+        if cfg is None:
+            return
+        host.open(pad.current_page, idx, cfg, model.get_run_options(idx))
+
+    def _menu_opened(self, pad, m):
+        self.publish("menu", pad=pad.id, page=m.page, key=m.key, open=True,
+                     slots={str(k): v for k, v in sorted(m.slots.items())})
+        self._live_show(pad)
+
+    def _menu_closed(self, pad, m, reason):
+        self.publish("menu", pad=pad.id, page=m.page, key=m.key, open=False, reason=reason)
+        if reason != "stop" and pad.id in self._all():
+            self._live_show(pad)
+
+    def _menu_item(self, pad, m, idx, item):
+        """An item of the open menu was pressed: run its steps."""
+        runner = self._runner(pad)
+        runner.run_steps(("menu", idx), idx, key_steps.steps_of(item), m.opts)
+
+    def _state_changed(self, pad, idx):
+        """A key of the pad's current page moved to another state."""
+        sts = key_steps.states_of(pad.key(idx)["action"], STATE_FORBIDDEN) or []
+        self.publish("key_state", pad=pad.id, page=pad.current_page, key=idx,
+                     state=PadPageModel(pad).current_state(idx), count=len(sts))
+        self._changed(pad, "keys")
+
+    def _progress(self, pad, run_key, idx, fraction):
+        if isinstance(run_key, int) and not isinstance(run_key, bool):
+            self._ring_update(pad.id, idx, "steps", fraction is not None, fraction)
+
+    def _set_state_now(self, pad, key, state, page):
+        model = PadPageModel(pad, save=lambda: self._save(pad))
+        if not key_steps.states_of(pad.key(key, page)["action"], STATE_FORBIDDEN):
+            raise CommandError("set_state: this key has no states", code="no_states")
+        try:
+            n = model.set_state(key, state, page)
+        except key_steps.StepError as e:
+            raise CommandError("set_state: %s" % e, code=e.code) from None
+        count = len(model.get_states(key, page))
+        self.publish("key_state", pad=pad.id, page=page, key=key, state=n, count=count)
+        self._changed(pad, "keys")
+        return {"pad": pad.id, "key": key, "state": n, "count": count}
+
+    def _runner_set_state(self, pad, value_json, host_idx):
+        """A 'set_state' action: put a key of this pad in a state."""
+        parsed = key_steps.parse_set_state(value_json, pad.current_page, host_idx)
+        if parsed is None:
+            return
+        page, key, want = parsed
+        if page not in pad.pages or not pad.in_grid(key):
+            return
+        try:
+            self._set_state_now(pad, key, want, page)
+        except (CommandError, ValueError):
+            pass
+
+    def set_state(self, pad, key, state, page=None):
+        """Put a key with states in state `state` (a number or "next");
+        {pad, key, state, count}. no_states / bad_state when it cannot."""
+        def run():
+            p = self._pad(pad)
+            idx = self._key(p, key)
+            pg = p.current_page if page is None else self._page(p, page)
+            return self._set_state_now(p, idx, state, pg)
+        return self._on_scheduler(run)
 
     def _go(self, pad, page):
         if page not in pad.pages or pad.id not in self._all():
             return
+        self._close_menu(pad, "page")
         runner = self._runners.get(pad.id)
         if runner is not None:
             runner.cancel_double_clicks()
+            runner.cancel_runs()
         pad.current_page = page
         self.publish("page", pad=pad.id, page=page)
         self._live_show(pad)
@@ -1000,6 +1531,8 @@ class VpadsService(Service):
         page, key, btype, action = parsed
         if page not in pad.pages or not pad.in_grid(key):
             return
+        if page == pad.current_page:
+            self._close_menu(pad, "edited")
         cur = dict(pad.pages[page]["keys"].get(key) or {})
         cur["action"] = {"type": btype, "action": action}
         if btype == "status":
@@ -1018,6 +1551,11 @@ class VpadsService(Service):
             self.publish("pressed", pad=p.id, key=idx)
             if self._given(p.id):
                 self.app.service("companion").vp_tap(p.id, idx)
+                return
+            host = self._menus.get(p.id)
+            if host is not None and host.is_open:
+                self._runner(p).note_keypress()
+                host.press(idx)         # the menu has the pad, never the page key under it
                 return
             self._runner(p).key_pressed(idx)
         self._on_scheduler(run)
@@ -1068,6 +1606,9 @@ class VpadsService(Service):
     def given_changed(self, pad_id):
         """The pad was given to Companion or taken back, or Companion came
         or went: the viewers load its keys again."""
+        host = self._menus.get(pad_id)
+        if host is not None:
+            host.close("given")
         for mark in [m for m in self._given_url if m[0] == pad_id]:
             self._given_url.pop(mark, None)
             self._given_sent.pop(mark, None)
@@ -1077,6 +1618,75 @@ class VpadsService(Service):
         p = self._all().get(pad_id)
         if p is not None:
             self._changed(p, "keys")
+
+    # ── Notification keys (core/notify_keys.py) ───────────────────────────────
+
+    def notify_key(self, pad, key, look, ms):
+        """A notification rule flashes key `key` of pad `pad`: the interfaces
+        draw it (`vpads.key_flash {pad, key, color?, image?, ms}`, the image a
+        PNG data URL). False for a missing pad, a key outside its grid or a pad
+        given to Companion. Any thread."""
+        return bool(self._on_scheduler(self._notify_key, pad, key, look, ms))
+
+    def _notify_key(self, pad, key, look, ms):
+        from core import notify_keys
+        p = self._all().get(pad) if isinstance(pad, str) else None
+        if p is None or isinstance(key, bool) or not isinstance(key, int) or not p.in_grid(key):
+            return False
+        if self._given(p.id):
+            return False
+        try:
+            ms = max(500, min(int(ms), 60000))
+        except (TypeError, ValueError):
+            return False
+        look = look if isinstance(look, dict) else {}
+        payload = {"pad": p.id, "key": key, "ms": ms}
+        if look.get("image") is not None:
+            payload["image"] = notify_keys.data_url(notify_keys.tile_image(look["image"]))
+        elif notify_keys.rgb_of(look.get("color")) is not None:
+            payload["color"] = look["color"]
+        else:
+            return False
+        self.publish("key_flash", **payload)
+        return True
+
+    def notify_page(self, pad, page, back_s):
+        """A notification rule opens page `page` of pad `pad`, and with
+        back_s > 0 goes back after that many seconds if the pad still shows
+        it. False when the pad or page is not there. Any thread."""
+        return bool(self._on_scheduler(self._notify_page, pad, page, back_s))
+
+    def _notify_page(self, pad, page, back_s):
+        p = self._all().get(pad) if isinstance(pad, str) else None
+        if p is None or isinstance(page, bool) or not isinstance(page, int) or page not in p.pages:
+            return False
+        origin = p.current_page
+        if origin == page:
+            return True
+        self._go(p, page)
+        try:
+            back_s = int(back_s)
+        except (TypeError, ValueError):
+            back_s = 0
+        if back_s > 0:
+            self.app.scheduler.call_later(back_s * 1000, self._notify_back, p.id, page, origin)
+        return True
+
+    def _notify_back(self, pad, page, origin):
+        p = self._all().get(pad)
+        if p is not None and p.current_page == page and origin in p.pages:
+            self._go(p, origin)
+
+    def notify_problem(self, pad, page):
+        """Why a rule's target is gone: "pad_missing", "page_missing" or None."""
+        def run():
+            p = self._all().get(pad) if isinstance(pad, str) else None
+            if p is None:
+                return "pad_missing"
+            if page is not None and page not in p.pages:
+                return "page_missing"
+            return None
+        return self._on_scheduler(run)
 
     # ── Pages ─────────────────────────────────────────────────────────────────
 
@@ -1130,7 +1740,8 @@ class VpadsService(Service):
             raise CommandError("with_commands must be true or false")
         snapshot = self._on_scheduler(lambda: copy.deepcopy(self._pad(pad).to_json()))
         stripped = 0 if with_commands else share.strip_commands(snapshot)
-        return dict(share.write_bcpad(snapshot, path, self.version), stripped=stripped)
+        return dict(share.write_bcpad(snapshot, path, self.version,
+                                          sounds_folder=sound_files.sounds_dir()), stripped=stripped)
 
     def import_inspect(self, path):
         """Check a .bcpad and say what it holds. Writes nothing."""
@@ -1139,7 +1750,7 @@ class VpadsService(Service):
         return {"name": s.pad["name"], "rows": s.pad["rows"], "cols": s.pad["cols"],
                 "pages": len(pages),
                 "keys": sum(len(pg["keys"]) for pg in pages.values()),
-                "pictures": len(s.pictures), "commands": s.commands,
+                "pictures": len(s.pictures), "sounds": len(s.sounds), "commands": s.commands,
                 "app_version": str(s.manifest.get("app_version", ""))}
 
     def import_pad(self, path, with_commands=False):
@@ -1149,7 +1760,17 @@ class VpadsService(Service):
         if not isinstance(with_commands, bool):
             raise CommandError("with_commands must be true or false")
         s = share.read_bcpad(path)                  # slow, off the scheduler
+        share.blank_calendars(s.pad)                # a calendar address never comes in with a pad
         stripped = 0 if with_commands else share.strip_commands(s.pad)
+        stored = {}                                 # zip name -> name in the sounds folder
+        for zname, raw in s.sounds.items():
+            try:
+                stored[zname] = sound_files.import_bytes(raw, os.path.basename(zname))["file"]
+            except sound_files.SoundFileError:
+                stored[zname] = ""                  # a format this system cannot play
+        for pg in s.pad["pages"].values():
+            for key in pg["keys"].values():
+                key["action"] = sound_files.map_sound_files(key["action"], lambda n: stored.get(n, ""))
         for pg in s.pad["pages"].values():
             for key in pg["keys"].values():
                 key["text_style"] = clean_text_style(key["text_style"])
@@ -1172,7 +1793,7 @@ class VpadsService(Service):
                     for key in pg["keys"].values():
                         key["image"] = paths[key["image"]] if key["image"] else ""
                         # status pictures: names in the file (read_bcpad) -> the pad's folder
-                        key["action"] = share.map_status_pictures(
+                        key["action"] = share.map_action_pictures(
                             key["action"], lambda n: paths.get(n, ""))
                 data = dict(s.pad, id=pad_id, name=name)
                 pad = Pad.from_json(data)
@@ -1181,6 +1802,7 @@ class VpadsService(Service):
                 shutil.rmtree(folder, ignore_errors=True)
                 raise CommandError("the pad could not be imported: %s" % e) from None
             pads[pad_id] = pad
+            self._save_order()
             self._changed(pad, "list")
             return {"pad": pad_id, "name": name, "commands": s.commands,
                     "stripped": stripped}
@@ -1188,6 +1810,6 @@ class VpadsService(Service):
 
     def commands(self):
         return {n: getattr(self, n) for n in (
-            "list", "templates", "create", "rename", "delete", "set_grid", "keys", "set_key",
-            "clear_key", "press", "switch_page", "create_page", "rename_page",
-            "delete_page", "export_pad", "import_inspect", "import_pad")}
+            "list", "templates", "create", "rename", "reorder", "delete", "set_grid", "keys", "set_key",
+            "clear_key", "set_state", "press", "switch_page", "create_page", "rename_page",
+            "delete_page", "export_pad", "import_inspect", "import_pad", "set_home")}

@@ -152,9 +152,24 @@ def panel_header(left, top, right, bottom, save=False):
 BLANK_PANEL_BGR = b"\x00" * (PANEL_W * PANEL_H * 3)
 
 
+BRIGHTNESS_STEP = 25
+
+
+def brightness_level(percent):
+    """The nearest of the five levels the pad's backlight knows: 0, 25, 50,
+    75 and 100. Anything else the pad ignores (#124: a slider at 2 % changed
+    nothing, and 98 % left a pad that had been turned off dark); a value
+    above 0 never rounds down to off."""
+    percent = max(0, min(100, int(round(float(percent)))))
+    if percent == 0:
+        return 0
+    return max(BRIGHTNESS_STEP, int(round(percent / BRIGHTNESS_STEP)) * BRIGHTNESS_STEP)
+
+
 def set_brightness(hid_dev, percent):
-    """Set DisplayPad backlight brightness. percent: 0, 25, 50, 75, or 100."""
-    percent = max(0, min(100, int(percent)))
+    """Set DisplayPad backlight brightness. percent: 0, 25, 50, 75, or 100;
+    another value is taken to the nearest of those."""
+    percent = brightness_level(percent)
     buf = bytearray(64)
     buf[0] = 0x12
     buf[1] = 0x03

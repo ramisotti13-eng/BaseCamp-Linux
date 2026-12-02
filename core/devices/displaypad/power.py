@@ -132,6 +132,7 @@ class PadPower:
         self.clock_handle = None
         self.saver_handle = None
         self.saver_on = False     # idle long enough for the screensaver
+        self.held = False         # the pad mirror runs: no auto-off, no screensaver
         self._saver = None        # the screensaver picture last told the service
         self.started = False
         self.stopped = False
@@ -292,6 +293,22 @@ class PadPower:
         self._arm_idle()
         self._arm_saver()
 
+    def set_hold(self, on):
+        """While the pad mirror shows a window, neither the auto-off nor the
+        screensaver may act (the lock screen still wins). Holding lights a
+        dark pad up; letting go counts from now."""
+        on = bool(on)
+        if on == self.held:
+            return
+        self.held = on
+        if on:
+            if self.idle_dark or self.saver_on:
+                self.idle_dark = False
+                self.saver_on = False
+                self._update()
+        self._arm_idle()
+        self._arm_saver()
+
     def session_event(self, kind, active):
         """From the session watcher, on the scheduler: ("lock"|"sleep", bool)."""
         if self.stopped:
@@ -398,6 +415,9 @@ class PadPower:
         self.idle_handle = None
         if self.stopped or self.lock_showing or not self.settings["auto_off"]["enabled"]:
             return
+        if self.held:
+            self._arm_idle()
+            return
         self.idle_dark = True
         self._update()
 
@@ -413,6 +433,9 @@ class PadPower:
     def _saver_fire(self):
         self.saver_handle = None
         if self.stopped or not self.settings["screensaver"]["enabled"]:
+            return
+        if self.held:
+            self._arm_saver()
             return
         self.saver_on = True
         self._update()

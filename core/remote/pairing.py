@@ -147,10 +147,13 @@ class Pairing:
         self._wrong = {}
         self._wrong_total = 0
 
-    def redeem(self, code, name, client=""):
+    def redeem(self, code, name, client="", replace=None):
         """The new device's token for the current code, else None. Case and
         spaces in `code` do not matter. `client` is the caller's address
-        (the wrong codes are counted per address)."""
+        (the wrong codes are counted per address). `replace`: the token the
+        phone still holds from an earlier pairing; its entry gets the new
+        token (same id and name, the old token stops working) instead of a
+        second entry for the same phone (#129)."""
         if not isinstance(code, str):
             return None
         given = "".join(code.split()).upper()
@@ -175,6 +178,17 @@ class Pairing:
             self._cancel()
             token = secrets.token_urlsafe(32)
             now = self._now()
+            old = None
+            if isinstance(replace, str) and replace:
+                old_digest = _digest(replace)
+                for d in self._devices:
+                    if hmac.compare_digest(old_digest, d["token_sha256"]):
+                        old = d
+            if old is not None:
+                old["token_sha256"] = _digest(token)
+                old["paired"] = old["last_seen"] = now
+                self._save()
+                return token
             self._devices.append({
                 "id": "d" + secrets.token_hex(6),
                 "name": clean_name(name) or "Device",

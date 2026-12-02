@@ -123,3 +123,15 @@ FORMER_WIN_RUN_VALUES = ("BaseCamp",)
 WIN_ASSET_PREFIX = WINDOWS_NAME + "-"
 WIN_SETUP_SUFFIX = "-setup.exe"
 WIN_PORTABLE_SUFFIX = "-portable.zip"
+
+# ── The virtual microphone for sound keys (Linux, core/platform/virtual_mic.py) ─
+
+#: KEEP. The PulseAudio / PipeWire null sink the sound keys play into: a crash
+#: leaves its modules behind and the next start finds them by this name.
+SOUNDBOARD_SINK = "basecamp_soundboard"
+#: KEEP. The microphone source made from the sink's monitor (same reason).
+VIRTUAL_MIC_SOURCE = "basecamp_mic"
+#: CHANGE. What sound settings show for the sink.
+SOUNDBOARD_SINK_NAME = NAME + " Soundboard"
+#: CHANGE. What the user picks as the microphone in Discord, a game or OBS.
+VIRTUAL_MIC_NAME = NAME + " Microphone"

@@ -77,3 +77,17 @@ img { -webkit-user-drag: none; }
 .tile.flashing .livetext { animation: vplflash 1s steps(1, end) 10; }
 @keyframes vplflash { 0% { background: rgba(214, 40, 40, .9); color: #fff; } 50% { background: rgba(10, 12, 18, .55); } }
 @media (prefers-reduced-motion: reduce) { .tile.flashing .livetext { animation: none; background: rgba(214, 40, 40, .9); color: #fff; } }
+
+/* A pop-up menu is open (pad-grid.js menuKeys): a key without an item is dark, the menu key an X in a ring. */
+.tile.dark { background: #000; box-shadow: none; }
+.tile.dark:hover { box-shadow: none; }
+.tile.menuclose { background: #0c0e14; box-shadow: inset 0 0 0 3px var(--accent, #4aa3ff); }
+.tile.menuclose .face::before, .tile.menuclose .face::after { content: ""; position: absolute; left: 50%; top: 50%; width: 46%; height: 7%;
+  min-height: 2px; background: #fff; border-radius: 2px; }
+.tile.menuclose .face::before { transform: translate(-50%, -50%) rotate(45deg); }
+.tile.menuclose .face::after { transform: translate(-50%, -50%) rotate(-45deg); }
+
+/* The progress ring on a key: a playing sound or a running step list, one ring (js/sound-ring.js, as drawn on the pad by live.py) */
+.sndring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.sndring .sndtrack { stroke: rgb(60, 60, 60); }
+.sndring .sndarc { stroke: #fff; }

@@ -16,7 +16,7 @@ export const PATHS = [
   "makalu/profile", "makalu/buttons", "makalu/lighting", "makalu/macro", "makalu/settings",
   "everest_max/rgb", "everest_max/profile", "everest_max/keys", "everest_max/macro", "everest_max/display",
   "everest_max/settings", "everest60/rgb", "everest60/settings", "macropad/keys", "macropad/rgb",
-  "device/unknown", "settings", "settings/macros", "settings/obs", "settings/scenes", "settings/effects", "settings/companion", "settings/homeassistant", "settings/plugins", "settings/remote", "settings/system",
+  "device/unknown", "settings", "settings/macros", "settings/obs", "settings/scenes", "settings/effects", "settings/notify-keys", "settings/companion", "settings/homeassistant", "settings/discord", "settings/downloads", "settings/plugins", "settings/remote", "settings/system",
   "settings/features",
 ];
 

@@ -59,8 +59,9 @@ import json
 import os
 
 from core import features as _features
+from core import key_tree
 from core.devices.displaypad.actions import ACTION_TYPES
-from core.net_actions import NET_TYPES, hide_secrets
+from core.net_actions import HIDDEN as _HIDDEN, NET_TYPES, hide_secrets
 
 # ── The three classes ─────────────────────────────────────────────────────────
 
@@ -74,9 +75,10 @@ PADS = frozenset(
            "fonts keys library list_pages page_references power press_key "
            "preview_lock_screen rename_page set_action set_auto_off set_brightness "
            "set_debounce set_fullscreen set_image set_key_text set_lock_screen set_screensaver "
-           "set_min_frame_ms set_page_timeout set_rotation set_startup_picture "
-           "startup_logo status swap_keys switch_page")
-    + _names("vpads.", "list templates create rename delete set_grid keys set_key clear_key press "
+           "set_min_frame_ms set_page_timeout set_rotation set_startup_picture set_state "
+           "startup_logo status swap_keys switch_page close_menu menu_templates")
+    + ["displaypad.set_home", "vpads.set_home", "home.set_order"]
+    + _names("vpads.", "list templates create rename reorder delete set_grid keys set_key set_state clear_key press "
              "switch_page create_page rename_page delete_page export_pad import_inspect "
              "import_pad")
     # macros.names, not macros.list: full macros carry their steps' command
@@ -95,6 +97,18 @@ PADS = frozenset(
     + ["scenes.names", "scenes.apply"]
     # The sound outputs a "Sound output" key can choose (their names only).
     + ["audiokeys.outputs"]
+    # What the Window key can do on this PC (the form greys the rest).
+    + ["windowkeys.state"]
+    # The pinned cards of the home page: which pages and pads, and their order.
+    + ["home.pins"]
+    # Whether the mic is muted, the voice channels a Discord key can join
+    # (no secret in either).
+    + ["discord.state", "discord.channels"]
+    # Steam keys: the installed games, a cover copied into the library, the running game.
+    + ["steam.games", "steam.picture", "steam.state"]
+    # Weather and calendar keys: the place search, the feeds' state, a refresh.
+    # Never a calendar address: events and states carry feed ids only.
+    + _names("livekeys.", "find_place state refresh")
     # The tablet dashboard (B8): its layout holds no secrets.
     + _names("dashboard.", "get set open close snapshot media_control")
     # What the interface's frame and the pad pictures need.
@@ -102,12 +116,18 @@ PADS = frozenset(
     + ["devices.state", "device_images.status"]
     + _names("icon_packs.", "status install remove cancel job")
     + _names("images.", "prepare preview info delete targets")
+    # The key designer: draw a picture from a symbol, colours and text.
+    + _names("designer.", "info render create load icons ideas")
     + _names("settings.", "saved_colors set_saved_colors")
     # Which optional features are on (no secrets): the screens follow it.
-    + ["features.get"])
+    + ["features.get"]
+    # Sound keys: the phone picks sounds the PC already has, previews them and
+    # stops them; it never names a file or imports one.
+    + _names("sounds.", "list preview stop_all state"))
 
 MENU = frozenset(
     _names("displaypad.", "clear_page upload")
+    + ["sounds.delete"]
     + _names("device_images.", "cancel download find import import_file job remove "
              "set_hint_hidden")
     + ["devices.scan", "i18n.set_language"]
@@ -141,10 +161,11 @@ MENU = frozenset(
     + _names("plugins.", "page page_event")
     + _names("profiles.", "activate create delete duplicate export import list rename "
              "reset set_game_mode set_picture set_program")
-    + _names("settings.", "get interface set_autostart set_splash")
+    + _names("settings.", "get interface set_animations set_autostart set_splash")
     + _names("game_mode.", "get set status")
     + _names("session_lighting.", "get set status")
     + _names("lighting_effects.", "get set sources status test")
+    + _names("notify_keys.", "get set status test")
     + _names("everest_live.", "get set status")
     + _names("scenes.", "capture create delete duplicate list rename save set_schedule")
     + _names("bugreport.", "preview save")
@@ -154,7 +175,8 @@ MENU = frozenset(
     + ["homeassistant.state"])
 
 PC_ONLY = frozenset(
-    _names("update.", "check download history restart seen status whats_new")
+    ["sounds.import_file"]
+    + _names("update.", "check download history restart seen status whats_new")
     # Installing, removing, enabling, disabling and updating plugins.
     + _names("plugins.", "check disable enable fetch_index install reload uninstall "
              "update_all updates")
@@ -180,10 +202,18 @@ PC_ONLY = frozenset(
     + _names("companion.", "config set_config state test")
     # The broker, the MQTT login and the test connection: the PC's settings.
     + _names("homeassistant.", "config set_config test")
+    # The application's id and secret, the authorisation: the PC's settings.
+    + _names("discord.", "config set_config authorize logout")
     # The window, the tray, quitting, pad windows.
     + _names("shell.", "state restart open_pad_window pad_windows")
+    # Installing packs from the network is the PC's, like installing plugins.
+    + _names("downloads.", "list preview install remove job cancel")
     # Switching optional features on and off (Settings > Features).
     + ["features.set"]
+    # Which microphone goes into the virtual microphone: the PC's sound system, never a phone's.
+    + _names("virtual_mic.", "sources set_source")
+    # The window shown on the pad: the desktop's picker appears on the PC.
+    + _names("mirror.", "state sources start stop set_region preview")
     # The control socket's names (3.x and its ping).
     + ["control.ping", "ping", "list", "show", "quit", "page", "rgb", "run", "set_key",
        "image", "modules", "dp_page"])
@@ -197,9 +227,10 @@ RIGHTS = ("pads", "menu")
 
 #: The commands that only read: answered while the PC is locked.
 READS = frozenset(
-    _names("displaypad.", "action_types fonts keys library list_pages page_references "
-           "power status")
+    _names("displaypad.", "action_types fonts keys library list_pages menu_templates "
+           "page_references power status")
     + _names("vpads.", "list templates keys")
+    + ["home.pins"]
     + _names("dashboard.", "get open close snapshot")
     + ["macros.names", "obs.scenes", "obs.state", "obs.config", "remote.whoami",
        "companion.given",
@@ -207,10 +238,13 @@ READS = frozenset(
        "settings.get", "settings.interface", "plugins.list", "plugins.status",
        "profiles.list", "profiles.names", "openrgb.get", "openrgb.inventory",
        "scenes.names", "scenes.list", "homeassistant.state", "features.get",
-       "audiokeys.outputs"]
+       "notify_keys.get", "notify_keys.status",
+       "discord.state", "discord.channels", "steam.games", "steam.state",
+       "audiokeys.outputs", "windowkeys.state", "sounds.list", "sounds.state", "livekeys.state"]
     + _names("device_images.", "status find job")
     + _names("icon_packs.", "status job")
     + _names("images.", "preview info targets")
+    + _names("designer.", "info load icons ideas render")
     + _names("everest60.", "detect effects keyboard_layout layout lighting per_key "
              "presets side_ring status")
     + _names("everest_max.", "board_settings dock_settings effects get_buttons "
@@ -224,7 +258,7 @@ READS = frozenset(
 
 #: Topics every paired phone hears; with the whole menu every topic but remote.* and system.*.
 PADS_TOPICS = ("displaypad.", "vpads.", "devices.", "i18n.", "icon_packs.", "dashboard.",
-               "features.")
+               "features.", "sounds.", "home.")
 #: Step 1's name.
 REMOTE_TOPIC_PREFIXES = PADS_TOPICS
 
@@ -243,6 +277,7 @@ PATH_PARAMS = {
     "images.preview": {"path": _PIC},
     "images.info": {"path": _PIC},
     "images.delete": {"path": ("picture",)},
+    "designer.load": {"path": ("picture",)},
     "icon_packs.install": {"path": ("upload",)},
     "device_images.import": {"path": ("upload",)},
     "device_images.import_file": {"path": ("upload",)},
@@ -273,6 +308,8 @@ ADOPT_PARAMS = {
 NOT_PATHS = {
     "profiles.set_program": ("path",),          # a program name to watch for: the shell box
     "macros.delete_recording": ("file",),       # a recording's base name in its own folder
+    "sounds.delete": ("file",),                 # a plain name in the sounds folder, checked by its pattern
+    "sounds.preview": ("file",),
     "everest_live.set": ("sources",),           # the timer, mic and Spotify switches, no file
 }
 #: icon_packs.install(pack) takes a path where no pack id fits: checked on
@@ -292,7 +329,7 @@ SAFE_TYPES = frozenset(t for t in list(ACTION_TYPES) + ["back", "none"]
 MACRO_SAFE_STEPS = frozenset(("key_down", "key_up", "key_tap", "delay", "text",
                               "mouse_click", "mouse_move", "mouse_path", "mouse_scroll",
                               "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene",
-                              "audio_output", "media"))
+                              "audio_output", "media", "window", "sound", "sound_stop"))
 #: Everest Max binding functions that run no command line
 #: (core/devices/everest_max/keybindings.py: "app", "shell" and plugin types
 #: are commands; "os" runs only fixed ones).
@@ -305,6 +342,8 @@ _SETS_ACTION = ("displaypad.set_action", "vpads.set_key")
 _SETS_TYPE = {"macropad.set_action": ("type_id", "value"),
               "everest_max.set_button": ("type", "action"),
               "everest_max.set_dock_button": ("type", "action")}
+#: The code of a refusal for a field only the PC may set (a calendar address).
+PC_ONLY_FIELD = "pc_only_field"
 #: Deeper than this an action is taken to hold a shell command.
 _MAX_DEPTH = 16
 #: The largest macros file read to look for commands.
@@ -399,10 +438,8 @@ def status_pictures(action, _depth=0):
                     v = d.get(side)
                     if v not in (None, ""):
                         out.append(v)
-    for chain in ("actions", "extra"):
-        out += status_pictures(action.get(chain), _depth + 1)
-    for sub in ("double", "hold", "release", "toggle"):
-        out += status_pictures(action.get(sub), _depth + 1)
+    for child in key_tree.children(action):
+        out += status_pictures(child, _depth + 1)
     if t == "set_key":
         target = _set_key_target(action.get("action"))
         if target is not None:
@@ -434,10 +471,8 @@ def set_key_status_pictures(action, _depth=0):
         return out
     if not isinstance(action, dict):
         return out
-    for chain in ("actions", "extra"):
-        out += set_key_status_pictures(action.get(chain), _depth + 1)
-    for sub in ("double", "hold", "release", "toggle"):
-        out += set_key_status_pictures(action.get(sub), _depth + 1)
+    for child in key_tree.children(action):
+        out += set_key_status_pictures(child, _depth + 1)
     if action.get("type") == "set_key":
         target = _set_key_target(action.get("action"))
         if target is not None:
@@ -461,11 +496,8 @@ def has_shell(action, _depth=0):
     t = action.get("type")
     if command_type(t):
         return True
-    for chain in ("actions", "extra"):
-        if has_shell(action.get(chain), _depth + 1):
-            return True
-    for sub in ("double", "hold", "release", "toggle"):
-        if has_shell(action.get(sub), _depth + 1):
+    for child in key_tree.children(action):
+        if has_shell(child, _depth + 1):
             return True
     if t == "set_key":
         target = _set_key_target(action.get("action"))
@@ -562,9 +594,60 @@ def _hide_net(d, _depth=0):
             d["action"] = json.dumps(target)
 
 
+def _hide_calendar(d, _depth=0):
+    """In the action dict `d` (a copy): a calendar key's address set to
+    "<hidden>", also inside the JSON of a set_key action. Whatever the shell
+    box says: the address is a secret (core/livekeys/feeds.py)."""
+    t = d.get("type")
+    if _depth > _MAX_DEPTH or not isinstance(d.get("action"), str):
+        return
+    if t == "calendar":
+        d["action"] = hide_secrets("calendar", d["action"])
+    elif t == "set_key":
+        target = _set_key_target(d["action"])
+        if target is not None:
+            _hide_calendar(target, _depth + 1)
+            d["action"] = json.dumps(target)
+
+
+def calendar_source_sent(action, _depth=0):
+    """True when a calendar action anywhere in `action` (its chain, double
+    press, states, menu items, the target of a set_key) has an address other
+    than "" and "<hidden>": a phone may keep or clear the address of a key,
+    never set one. Too deep to look into counts as sent."""
+    if _depth > _MAX_DEPTH:
+        return True
+    if isinstance(action, (list, tuple)):
+        return any(calendar_source_sent(a, _depth + 1) for a in action)
+    if not isinstance(action, dict):
+        return False
+    t, value = action.get("type"), action.get("action")
+    if t == "calendar":
+        if isinstance(value, dict):
+            src = value.get("source")
+        else:
+            try:
+                d = json.loads(value) if isinstance(value, str) and value.strip() else {}
+            except ValueError:
+                return True                  # unreadable: it may hold one
+            src = d.get("source") if isinstance(d, dict) else None
+            if not isinstance(d, dict):
+                return True
+        if src not in ("", None, _HIDDEN):
+            return True
+    elif t == "set_key":
+        target = _set_key_target(value)
+        if target is not None and calendar_source_sent(target, _depth + 1):
+            return True
+    return any(calendar_source_sent(v, _depth + 1) for v in action.values()
+               if isinstance(v, (dict, list, tuple)))
+
+
 def _copy(obj, hide):
     if isinstance(obj, dict):
         out = {k: _copy(v, hide) for k, v in obj.items()}
+        if obj.get("type") in ("calendar", "set_key"):
+            _hide_calendar(out)
         if not hide:
             return out
         t = obj.get("type")
@@ -594,7 +677,8 @@ def _action_of(cmd, params):
         return {"type": params.get("type", "none"), "action": params.get("action", ""),
                 "actions": params.get("extra"), "double": params.get("double"),
                 "hold": params.get("hold"), "release": params.get("release"),
-                "toggle": params.get("toggle")}
+                "toggle": params.get("toggle"), "states": params.get("states"),
+                "menu": params.get("menu")}
     return params.get("action")
 
 
@@ -649,6 +733,8 @@ def _sets_shell(cmd, params):
     """Would `cmd` set (or import) a command? (The shell box decides.)"""
     if cmd in _SETS_ACTION:
         return has_shell(_action_of(cmd, params))
+    if cmd == "macropad.set_action" and has_shell(params.get("steps")):
+        return True             # a step list may hold a command too
     if cmd in _SETS_TYPE:
         tname, aname = _SETS_TYPE[cmd]
         t = params.get(tname)
@@ -742,12 +828,24 @@ def check_call(cmd, params, *, allow_shell, allow_locked, locked, image_ok,
                 return "that picture cannot be used from a phone"
             return "that file cannot be used from a phone"
     if cmd == "displaypad.set_action":
-        # A toggle key's second picture: kept by its path, like a status
-        # key's, so a picture a phone may name and never an upload.
-        tog = params.get("toggle")
-        pic = tog.get("image") if isinstance(tog, dict) else None
-        if pic not in (None, "") and not _path_ok(pic, ("picture",), image_ok, path_ok):
-            return "that picture cannot be used from a phone"
+        # The pictures of a key's states (a toggle's second one included):
+        # kept by their path, like a status key's, so a picture a phone may
+        # name and never an upload.
+        for pic in key_tree.pictures(_action_of(cmd, params)):
+            if not _path_ok(pic, ("picture",), image_ok, path_ok):
+                return "that picture cannot be used from a phone"
+    if cmd == "notify_keys.set" and isinstance(params.get("rules"), list):
+        # A rule's picture is a file the PC opens: a picture a phone may name.
+        for rule in params["rules"]:
+            pic = rule.get("picture") if isinstance(rule, dict) else None
+            if pic not in (None, "") and not _path_ok(pic, ("picture",), image_ok, path_ok):
+                return "that picture cannot be used from a phone"
+    if cmd == "vpads.set_key":
+        # The pictures of a key's states (and menu items): by path, a picture
+        # a phone may name or one it uploaded.
+        for pic in key_tree.pictures(_action_of(cmd, params)):
+            if not _path_ok(pic, _PIC, image_ok, path_ok):
+                return "that picture cannot be used from a phone"
     if cmd in _STATUS_PIC_KINDS:
         for value in status_pictures(_action_of(cmd, params)):
             if not _path_ok(value, _STATUS_PIC_KINDS[cmd], image_ok, path_ok):
@@ -757,6 +855,8 @@ def check_call(cmd, params, *, allow_shell, allow_locked, locked, image_ok,
                 return "that picture cannot be used from a phone"
     if cmd == "icon_packs.install" and not _pack_ok(params.get("pack", "mountain"), path_ok):
         return "that file cannot be used from a phone"
+    if cmd in _SETS_ACTION and calendar_source_sent(_action_of(cmd, params)):
+        return PC_ONLY_FIELD + ": the calendar address can only be set at the PC"
     if not allow_shell and _sets_shell(cmd, params):
         return "shell commands cannot be set from a phone"
     return None

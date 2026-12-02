@@ -841,7 +841,8 @@ def _handler_for(server):
             if not isinstance(name, str) or not name.strip():
                 name = _name_from_agent(self.headers.get("User-Agent"))
             try:
-                token = self.srv.remote.redeem(body.get("code"), name, self.client_address[0])
+                token = self.srv.remote.redeem(body.get("code"), name, self.client_address[0],
+                                                self._token())
             except Exception:
                 log.exception("redeeming a pairing code failed")
                 token = None
@@ -865,7 +866,10 @@ def _handler_for(server):
                 log.exception("checking %s for a phone failed", cmd)
                 why = "not allowed from a phone: %s" % cmd
             if why is not None:
-                return send(self, 403, {"ok": False, "error": why})
+                reply = {"ok": False, "error": why}
+                if why.startswith(policy.PC_ONLY_FIELD):
+                    reply["code"] = policy.PC_ONLY_FIELD
+                return send(self, 403, reply)
             if cmd == WHOAMI:
                 # The visit renews the cookie: a year from the last one, not from pairing.
                 return send(self, 200, remote.redact(dict(remote.whoami(dev), ok=True)),

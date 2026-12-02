@@ -109,3 +109,23 @@ def ensure_bundled_icons(lib_dir=None, res_dir=None):
     with open(marker, "w") as f:
         f.write("1")
     return True
+
+
+def template_icon(name, lib_dir=None):
+    """The picture of a ready-made pad's key (core/vpads/template_icons) as a
+    file of the library, copied there once, for a menu template's items. The
+    application's own folder is no place to point a key at: an AppImage
+    mounts itself somewhere else on every start. None if there is no such icon."""
+    from core.vpads import templates
+    src = templates.icon_path(name)
+    if not (isinstance(name, str) and name.replace("_", "").isalnum() and os.path.isfile(src)):
+        return None
+    lib_dir = lib_dir or default_dir()
+    dst = os.path.join(lib_dir, "menu_" + name + ".png")
+    try:
+        if not os.path.exists(dst):
+            os.makedirs(lib_dir, exist_ok=True)
+            shutil.copy2(src, dst)
+    except OSError:
+        return None
+    return dst

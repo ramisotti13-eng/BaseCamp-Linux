@@ -18,11 +18,34 @@ Mountain Base Camp is only available on Windows. This project brings device cont
   <img src="docs/4.0/home.png" alt="BaseCamp Linux 4.0: the home page with every device" width="900"/>
 </p>
 
-**New in 4.1:** media keys picked from a list, hold / let go / repeat on DisplayPad keys, Now Playing across a block of keys, a DisplayPad screensaver and more. See [What's new in 4.1](#whats-new-in-41).
+**New in 4.2:** Steam and Discord keys, menus on the pad, steps with pauses and keys with states, a key designer, sound keys, weather and calendar keys, notifications on the pad, pads on the home page and more. See [What's new in 4.2](#whats-new-in-42).
 
 **Since 4.0.1: a Windows version.** The same app also runs on Windows 10 and 11, as a replacement for Mountain's Base Camp there; on Windows it is called **Alpenglow**. See [Windows](#windows).
 
 All screenshots in this README come from the demo mode (`--demo`): made-up devices and a throw-away configuration.
+
+---
+
+## What's new in 4.2
+
+<p align="center">
+  <img src="docs/4.2/steam-keys.png" alt="DisplayPad keys new in 4.2: weather, the next appointment, the Steam game that is running with its play time, a Steam launch key with the game's cover" width="900"/>
+</p>
+
+- **Steam keys.** Start a game picked by name, with its cover as the key's picture; a key that shows the game you play and for how long; a profile that switches while a game runs. Steam's own files on this PC, nothing goes online. See [Steam](#steam).
+- **Discord keys.** Mute, deafen, push to talk, join or leave a voice channel, the microphone's state on the key. See [Discord](#discord).
+- **Menus on the pad.** A key opens up to 11 items on the keys around it, for example your media keys or OBS scenes. See [Steps, states and menus](#steps-states-and-menus).
+- **Steps with pauses and keys with several states.** A key runs a list of steps one after the other, or moves through 2 to 8 states, each with its own action and picture.
+- **Key designer.** Draw a key picture from about 5500 symbols, an emoji, a background and a text. See [Key designer](#key-designer).
+- **Sound keys.** Play a sound from a key, and on Linux also into a microphone for Discord, games or OBS. See [Sound keys](#sound-keys).
+- **Weather, calendar and countdown keys.** See [Weather, calendar and countdown](#weather-calendar-and-countdown).
+- **Notifications on the pad.** A desktop notification makes a key flash, shows the app's icon or opens a page.
+- **Window keys** (next monitor, maximise, snap, screenshot) and **a window on the DisplayPad**.
+- **Pads on the home page.** Pin DisplayPad pages and virtual pads to the home page as live cards. See [Pads on the home page](#pads-on-the-home-page).
+- **Philips Hue from a list.** With the Hue plugin 1.5.0 a key picks a light, a room or a scene and toggles, dims or colours it, nothing typed. See [Plugins](#plugins).
+- **Profiles that follow the focused window**, your own order of virtual pads, and a **Downloads** page for icon packs and ready pads.
+
+Everything new, and the fixes, is listed in the [changelog](CHANGELOG.md).
 
 ---
 
@@ -71,6 +94,9 @@ Everything new is listed in the [changelog](CHANGELOG.md).
 - [Home Assistant](#home-assistant)
 - [OpenRGB](#openrgb)
 - [Bitfocus Companion](#bitfocus-companion)
+- [Discord](#discord)
+- [Steam](#steam)
+- [Pads on the home page](#pads-on-the-home-page)
 - [Spotify keys](#spotify-keys)
 - [Lighting effects](#lighting-effects)
 - [Session lighting](#session-lighting)
@@ -359,16 +385,68 @@ With the optional features on, there are more types: HTTP request, MQTT message,
 
 Keypress and Text work on X11 and Wayland (the app uses `xdotool` or `ydotool`). Shell and program actions start in their own systemd scope with a clean environment, as if you had started the program from your launcher.
 
+### Steps, states and menus
+
+**Steps with pauses.** Under its action a key has a list of further steps, each with a pause before it (up to 60 s, up to 20 steps with the key's own). A press runs them in order and a ring runs round the key while the list waits. Two options: a new press either does nothing while the list runs or starts it again, and a failing step either lets the rest go on or stops it. A page switch, editing the key or clearing the page stops a running list.
+
+**Keys with several states.** A key can have 2 to 8 states (it replaces "Two states"). Each state has its own action, steps and picture, a press runs the state the key is in and moves on to the next, and the state is kept across restarts. The action "Set a key's state" puts another key in a state (or its next one). Keys saved with two states by 4.1.2 work as before.
+
+<p align="center">
+  <img src="docs/4.2/displaypad-menu.png" alt="A menu key opened on the DisplayPad: the media keys around it, the menu key as an X" width="900"/>
+</p>
+
+**Menu keys.** A key of the type "Menu" opens up to 11 items on the keys around it: the nearest keys first, or on keys you choose. The menu key turns into an X, the other keys go dark, and a press goes to the menu, from the pad and from the phone alike. An item runs and closes the menu (unless it draws itself, like a clock or a counter, or you switch that off); the menu closes by itself after a time (8 s, you set it), on a page switch and when the page is edited. "Start from" fills a menu with PC info, media keys, your sound outputs or your OBS scenes. Menu keys work on the DisplayPad, on virtual pads, in pad windows and on the phone.
+
+<p align="center">
+  <img src="docs/4.2/notification-keys.png" alt="Settings > Notification keys: a rule that makes key 1 flash orange for Signal" width="900"/>
+</p>
+
+**Notification keys.** Under Settings > Features you can switch on "Notification keys". A rule names an app (or any app) and, if you like, a word the notification must contain; it then makes a key of the DisplayPad or a virtual pad flash in a colour, show the app's icon for a few seconds, or open a page (and go back after a time you set). The text of a notification is checked on your PC the moment it arrives and forgotten at once; it is never stored, logged or sent to a phone, and a phone never sees it. A rule fires at most once every 2 seconds, at most 5 effects a second, and notifications of BaseCamp Linux itself are ignored; "Do not disturb" can keep the keys quiet. Linux only for now; Windows cannot read other programs' notifications yet.
+
+**Window keys.** Under Settings > Features you can switch on "Window keys". A key of the type "Window" acts on the window in front: next monitor, maximise or restore, snap left or right, minimise, close, or a screenshot of a region (the desktop draws the picker; the file goes to Pictures/Screenshots). On KDE it works through KWin; on GNOME it presses the shortcut you have set for the action (ydotool is needed on Wayland, xdotool on X11), and an action without a shortcut is greyed with the reason; other desktops can only close (Alt+F4); on Windows it uses the system, per monitor DPI aware, so a laptop at 150 % beside a 100 % monitor lands right. A phone may set and press the key.
+
+**A window on the pad.** Under Settings > Features you can switch on "Window on the DisplayPad"; its card is then in the DisplayPad's settings. It shows one window or a screen region across the keys, up to 10 frames a second. The pad limits this: the panel is 800 x 240 and only the 12 key windows (102 x 102 each) are visible, about two thirds of the pixels, so text across keys is cut by the frame; a whole panel write takes about 190 ms, so only the rectangles that changed are sent. On Linux the desktop's portal shows its own picker (nothing is shared without you choosing) and GStreamer with its PipeWire plugin must be installed (the card names the packages for Fedora, Debian, Arch and openSUSE); a region is picked by dragging a box on a preview, kept 10:3 if you like. On Windows you pick a window from a list or a region of a monitor. The keys keep their actions. It stops when the window closes, the desktop ends the sharing, the pad is unplugged or you stop it. Only at the PC, not from a phone.
+
+**Downloads.** Under Settings > Features you can switch on "Downloads"; a page under Settings then lists icon packs and ready pads from the [BaseCamp plugins repository](https://github.com/ramisotti13-eng/basecamp-plugins). An icon pack lands in the DisplayPad's picture library, a pad becomes a new virtual pad. A pad's commands are left out unless you tick "with its commands" (the page tells you how many keys run commands). The app only ever talks to that one repository and checks every file against the size and checksum of its index before using it; nothing is installed when a file differs. Only at the PC, not from a phone.
+
+**PC info** can also show the CPU temperature, where the computer has a sensor for it.
+
+### Key designer
+
+<p align="center">
+  <img src="docs/4.2/key-designer.png" alt="The key designer: a microphone symbol with the text MIC" width="900"/>
+</p>
+
+"Design a picture" in the key editor (DisplayPad and virtual pads, also on the phone) and in the image editor draws a key picture for you: a symbol from about 5500 [Tabler Icons](https://tabler.io/icons) (search by name, or start from Ideas), or an emoji where the system can draw colour emoji, on one colour or a gradient, with a text at the top or the bottom and a square or rounded shape. The picture is saved in your pictures together with its design, so "Edit design" opens it again later.
+
+### Sound keys
+
+<p align="center">
+  <img src="docs/4.2/sound-key.png" alt="A DisplayPad key that plays a sound" width="900"/>
+</p>
+
+A key of the type **Sound** plays a sound file (WAV, OGG, Opus, FLAC, MP3; on Windows WAV and MP3; up to 20 MB) at the volume you set. On a press it plays again, stops on the second press, or starts from the beginning. A ring runs round the key while it plays, and a **Stop sounds** key stops one sound or all of them. Sound keys work on the DisplayPad, virtual pads and the phone; new files are added on the PC.
+
+**Into the microphone.** On Linux, switch on "Sound keys into the microphone" under Settings > Features: a microphone called "BaseCamp Linux Microphone" then carries your own microphone and the sounds. Under Settings > General > Sound keys you choose which microphone that is (for example your headset instead of the system default). The choice is remembered by the microphone's name: a headset that was unplugged is taken again at the next start, or at once when you pick it again there. Pick it once in Discord, the game or OBS, and tick "Also into the microphone" on the keys that should go there. On Windows the sounds go into the free VB-Audio Virtual Cable ("CABLE Input") if it is installed (WAV files only); BaseCamp does not install it.
+
+### Weather, calendar and countdown
+
+Switch on "Weather and calendar keys" under Settings > Features (they reach the internet), and "Timer keys" for the countdown.
+
+- **Weather:** search a place, and the key shows the temperature and the sky from [Open-Meteo](https://open-meteo.com) every 30 minutes, in °C or °F, with the lowest and highest of the day if you like. Only the place's coordinates are sent. The symbol moves like in a weather app (turning rays, drifting clouds, falling rain and snow, a flashing bolt, twinkling stars at night); **Settings > General > Animations on keys** switches that off.
+- **Next appointment:** the next event of a calendar, from an ICS address or file, every 10 minutes. For Google Calendar use "Secret address in iCal format" from the calendar's settings. The address stays on this PC and is only set on the PC.
+- **Countdown:** counts down to a date and time and can run steps and a sound at zero, also when its page is not shown.
+
 ### Hold, let go, repeat
 
 <p align="center">
   <img src="docs/4.0/displaypad-key-triggers.png" alt="A DisplayPad key: play / pause on a press, next track when held" width="900"/>
 </p>
 
-Below its action, a DisplayPad key has three more rows:
+Below its "On press" action, a DisplayPad key has three more rows:
 
 - **When held:** another action when the key is held down for a while (you set how long). A short press still runs the key's action. Example: play / pause on a press, next track when held.
-- **When let go:** an action when the key is released. Example for push to talk: unmute the microphone on the press, mute it again when let go.
+- **On release:** an action when the key is released. Example for push to talk: unmute the microphone on the press, mute it again when let go.
 - **Repeat while held:** the key's action again and again while it is held, every so many milliseconds. Louder and quieter do that by themselves.
 
 ### Now Playing over several keys
@@ -393,7 +471,7 @@ Put the bundled Now Playing action on keys that form a rectangle and the cover a
 
 ### Profile tab
 
-Profiles are in software. Each one keeps the pages, keys and pictures of the pad. A profile can switch on by itself while a program runs. Game mode options are set here too, see [Game mode](#game-mode). Old 3.x profiles are taken over once. A profile exports to a `.bcprofile` file.
+Profiles are in software. Each one keeps the pages, keys and pictures of the pad. A profile can switch on by itself while a program runs, or while its window has the focus, see [Profiles that follow the focused window](#profiles-that-follow-the-focused-window). Game mode options are set here too, see [Game mode](#game-mode). Old 3.x profiles are taken over once. A profile exports to a `.bcprofile` file.
 
 ### Virtual pads and live keys
 
@@ -403,6 +481,7 @@ Profiles are in software. Each one keeps the pages, keys and pictures of the pad
 
 A virtual pad is a DisplayPad in software. It has a grid of up to 6 x 8 keys, pages, and per key a picture, text and the same actions as the DisplayPad. You press it with the mouse, on a [phone](#phone-and-remote-access) or in a window.
 
+- **Order.** In the list of pads every pad has Move up and Move down buttons, and on the PC you can drag a pad onto another one. The order is saved. The home page card shows the first three pads in this order (a pad pinned to the home page has its own card instead), and the phone lists the pads the same way.
 - **Templates.** "New pad" offers Empty or a ready-made pad: Media, OBS, a Home Assistant example, Timers, Streaming, Spotify and PC-RGB.
 - **Open as window.** A pad can sit in a window of its own, always on top if you pin it. The window does not take the keyboard focus, so a key that types text reaches the program you were in, a game for example. Windows come back at the next start.
 - **Share.** Export a pad as a `.bcpad` file and import one as a new pad. Keys that run commands are counted in the import dialog, and "Import without commands" is the default.
@@ -559,10 +638,10 @@ Everything optional has one switch on **Settings > Features**. On a new install 
 
 | Group | Features |
 |-------|----------|
-| Integrations | Spotify, OpenRGB, Companion, Home Assistant |
+| Integrations | Spotify, Discord, Steam, OpenRGB, Companion, Home Assistant |
 | Lighting | Session lighting, Light effects, Scenes |
-| Extra keys | HTTP and MQTT keys, Timer keys, Status keys, Profile keys |
-| Other | Everest Max live values, Game mode, Dashboard, Remote access, System check |
+| Extra keys | HTTP and MQTT keys, Timer keys, Weather and calendar keys, Window keys, Notification keys, Status keys, Profile keys, Sound keys into the microphone |
+| Other | Game mode, Everest Max live values, Profiles follow the focused window, Downloads, Dashboard, Window on the DisplayPad, Remote access, System check |
 
 A feature with settings has a **Settings** link beside its switch. The screenshot shows a mix of on and off switches.
 
@@ -650,6 +729,30 @@ A DisplayPad page or a virtual pad can be a surface in [Bitfocus Companion](http
 Companion's buttons cannot switch BaseCamp pages. Hold key 1 for 2 seconds to leave a Companion page (the option is on by default).
 
 ---
+
+## Discord
+
+<p align="center">
+  <img src="docs/4.2/discord.png" alt="Settings > Discord: the guide with the portal link and Copy buttons" width="900"/>
+</p>
+
+Keys that mute the microphone, deafen, push to talk, and join or leave a voice channel in the Discord app on this PC. The state shows on the key (red while muted). Turn it on under Settings, Features, then follow the steps on Settings, Discord: Discord only lets an application you registered yourself use these controls, so you create one in the Discord developer portal once (a name, the Client ID, a Client Secret, the redirect `http://localhost`), paste the two values and press Authorise. The secret and the authorisation stay on this PC. For push to talk, hold the key on the pad. Works with the Discord app, Flatpak, Vesktop and Canary on Linux, and with Discord on Windows.
+
+## Steam
+
+<p align="center">
+  <img src="docs/4.2/steam-profile.png" alt="A profile page: choose the Steam game the profile switches for" width="900"/>
+</p>
+
+Keys for your Steam games, from the files Steam keeps on this PC (nothing goes online, no account, no Web API). Turn it on under Settings, Features. The key type "Steam" starts a game you pick by name, and "Use the cover" (or just applying a key without a picture) puts the game's cover on the key. A second kind of key shows the game that is running now, with its cover and how long it has been running. On a profile page, "Steam game..." next to Browse makes the profile switch while that game runs. It finds Steam in `~/.local/share/Steam`, the Flatpak folder and on Windows through the registry, reads every library folder (a library on an unplugged drive is simply left out), and works for Proton games as well.
+
+## Pads on the home page
+
+<p align="center">
+  <img src="docs/4.2/home-pins.png" alt="The home page with a DisplayPad page and a virtual pad pinned as live cards" width="900"/>
+</p>
+
+Pin a DisplayPad page (DisplayPad, Key binding, the house button of a page) or a virtual pad (the house button of a pad) and it shows on the home page as a live card, on the PC and on the phone's menu. Click a key on a card to press it; a page that is not on the pad first offers "Show on the pad". Drag the cards (or Alt and the arrow keys) to put them in the order you want.
 
 ## Spotify keys
 
@@ -819,7 +922,7 @@ BaseCamp Linux has a **plugin system** that lets you extend the app without modi
 - **Action plugins**: Register new button action types for DisplayPad (K1-K12) and Everest Max (D1-D4)
 - **Service plugins**: Run background tasks that start with the app and stop on shutdown
 - **DisplayPad widgets**: Render live images onto DisplayPad buttons (e.g. live data, status indicators)
-- **Everest Max D1–D4 pictures**: Put a picture on a numpad D-key, for things that change now and then rather than live (see [docs/PLUGINS.md](docs/PLUGINS.md))
+- **Everest Max D1 to D4 pictures**: Put a picture on a numpad D-key, for things that change now and then rather than live (see [docs/PLUGINS.md](docs/PLUGINS.md))
 - **Combined**: A single plugin can be all of the above at once
 
 ### Plugin Manager
@@ -831,6 +934,12 @@ BaseCamp Linux has a **plugin system** that lets you extend the app without modi
 The **Plugins** entry under Settings shows all installed plugins with status, type badges and an enable/disable toggle. No restart needed to disable a plugin.
 
 Below that, **Available plugins** lists everything published in the community repository [basecamp-plugins](https://github.com/ramisotti13-eng/basecamp-plugins), fetched on startup and refreshable with the reload button. One click installs a plugin into your config folder. Current entries are DisplayPad Clock, System Monitor, Philips Hue, Snippets, DisplayPad Pipe Text and DisplayPad Video. You can also install from a GitHub URL or a local folder through the manual install row, so a plugin you are still writing does not have to be published first.
+
+<p align="center">
+  <img src="docs/4.2/hue-key.png" alt="A DisplayPad key with the Hue action: the room Office, Brighter" width="900"/>
+</p>
+
+Philips Hue (1.5.0) adds the key action **Hue**: pick a light, a room or a scene from what your bridge knows, then what the key does (toggle, on, off, brighter, darker, brightness, colour, scene, scene on/off). "Scene on/off" switches a lit room off and sets the scene in a dark one, so one key does both. Nothing is typed. "Brighter" and "darker" change the brightness by 10 percent and are meant for "repeat while held".
 
 The app also checks for plugin updates by itself, shortly after it starts and twice a day after that, whether or not the Plugins screen is ever opened. The Plugins entry in Settings then carries a blue badge with the number of updates, a message with a **Show** button says so once (if the app started into the tray, it waits until you open the window), and in the list each plugin with a newer version has a blue dot and the new version number. Select it for its **Update** button, or press **Update all** above the list to bring every one of them up to date from a single download. A restart of the app is needed so the new code is actually loaded.
 
@@ -913,9 +1022,23 @@ Restore checks the file first and shows what is in it, saves your current settin
 
 The window opens at 1280 x 720, the size Mountain's Base Camp opens at, and can be made larger or down to 1100 x 700. It remembers its size and position for the next start. **Settings > General > Remember the window size** switched off makes it open at 1280 x 720 every time.
 
+### Animations on keys
+
+**Settings > General > Animations on keys** (on by default) lets the keys the app draws itself move; today that is the weather symbol. On the DisplayPad it moves about six times a second, and only while the page is shown and the pad is lit. Virtual pads, pad windows and the phone play it as a small GIF. Switched off, the weather key shows the still symbol. GIFs you put on a key are not affected.
+
 ### Profiles
 
 The Everest Max, the Makalu and the DisplayPad each have a **Profile** page. A profile keeps the device's lighting, bindings, pictures and settings under a name. Switching writes the whole profile to the device. The profiles are in software; the devices' own profile slots are never used. Profiles are stored under `~/.config/mountain-time-sync/`. **Import 3.x profile...** in Settings > General brings in an old profile folder.
+
+### Profiles that follow the focused window
+
+A profile with a program can switch in two ways, chosen in the box next to the program on the Profile page: **while the program runs** (the way since 3.x) or **while its window has the focus**. So the terminal can have one set and the browser another, and both kinds of profile can exist side by side.
+
+- **Switch it on first:** Settings > Features > "Profiles follow the focused window" (off by default; while it is off nothing watches the focus and a focus rule does nothing).
+- **Which wins:** a window with the focus that matches a profile wins over a running program, which wins over the profile you chose by hand. When the focused window matches no profile any more, the device goes back to the profile it had before the first match. If two profiles match the same window, the one that is already active stays, otherwise the later one in the list wins.
+- **No flicker:** a change of the focus counts after it has held 400 ms, so Alt+Tab through your windows does not run through the profiles.
+- **How a window is matched:** by the program it belongs to (the same way as a running program) and by its window class (WM_CLASS, or the class of a KWin window), so Flatpak and Electron apps match by their app name too. Window titles are never read.
+- **Where it works:** KDE Plasma on Wayland and X11 (a small KWin script tells the app, over the session bus), other desktops on X11, and Windows. GNOME on Wayland has no way for a program to see the focused window without an extension; there the switch is grey and says why. Game mode still follows "while the program runs" only.
 
 ### Automatic updates
 
@@ -1086,3 +1209,5 @@ If you find this project useful, consider supporting its development:
 ## License
 
 GPL v3 + Non-Commercial: free for personal and open-source use, commercial use prohibited. See [LICENSE](LICENSE) for details.
+
+Credits: key designer symbols are [Tabler Icons](https://tabler.io/icons) 3.52.0 by Paweł Kuna, MIT licence (resources/icons/LICENSE).

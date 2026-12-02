@@ -46,3 +46,5 @@
 .prof-btns { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
 .prof-wide { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 46px; text-transform: uppercase; background: var(--card-2); }
 .prof-wide:hover { background: var(--card-3); }
+.prof-mode { margin-top: 10px; }
+.prof-mode select { max-width: 360px; }

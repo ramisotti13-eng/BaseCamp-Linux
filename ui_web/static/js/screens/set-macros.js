@@ -5,14 +5,14 @@ import bc from "../bridge.js";
 import { t } from "../i18n.js";
 import { h, icon, clear, toast, makeScope, confirmDialog } from "../ui.js";
 import { frame, panel, colHead, iconBtn, errText } from "./set-common.js";
-import { httpEditor, mqttEditor, profileEditor, spotifyEditor, openrgbEditor, sceneEditor, audioOutputEditor } from "../key-action-form.js";
+import { httpEditor, mqttEditor, profileEditor, spotifyEditor, openrgbEditor, sceneEditor, audioOutputEditor, windowEditor } from "../key-action-form.js";
 import * as features from "../features.js";
 
 // What a step can be added as. A recorded mouse path (mouse_path) is shown and kept, not made here.
-const FALLBACK_TYPES = ["key_tap", "key_down", "key_up", "text", "delay", "mouse_click", "mouse_move", "mouse_scroll", "shell", "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene", "audio_output"];
+const FALLBACK_TYPES = ["key_tap", "key_down", "key_up", "text", "delay", "mouse_click", "mouse_move", "mouse_scroll", "shell", "url", "folder", "http", "mqtt", "profile", "spotify", "openrgb", "scene", "audio_output", "window"];
 const DEFAULT_VALUE = {
   key_tap: "a", key_down: "ctrl", key_up: "ctrl", text: "", delay: "100", mouse_click: "left",
-  mouse_move: "0, 0", mouse_scroll: "down 3", shell: "", url: "https://", folder: "~",
+  mouse_move: "0, 0", mouse_scroll: "down 3", window: "next_monitor", shell: "", url: "https://", folder: "~",
   http: JSON.stringify({ method: "GET", url: "https://", body: "", headers: "" }),
   mqtt: JSON.stringify({ host: "", port: 1883, user: "", password: "", topic: "", payload: "", retain: false }),
   profile: JSON.stringify({ device: "displaypad", profile: "@next" }),
@@ -104,7 +104,12 @@ export async function mountIn(el, makeFrame) {
 
   async function newMacro() {
     if (!(await guardDirty())) return;
-    const r = await bc.call("macros.create", { fields: {} });
+    // a name in the user's language ("Makro", "Makro 1", ...): the core's default is English
+    const taken = new Set(Object.values(S.macros).map((m) => m.name));
+    const base = t("action_type_macro");
+    let name = base;
+    for (let n = 1; taken.has(name); n++) name = base + " " + n;
+    const r = await bc.call("macros.create", { fields: { name } });
     if (!r.ok) return toast(errText(r), "err");
     await loadAll();
     await select(r.id);
@@ -307,7 +312,7 @@ export async function mountIn(el, makeFrame) {
         h("button", { class: "iconbtn", type: "button", "data-act": "up", title: t("set_macro_up"), "aria-label": t("set_macro_up") + " " + (i + 1), disabled: i === 0, onclick: () => move(-1) }, icon("up")),
         h("button", { class: "iconbtn", type: "button", "data-act": "down", title: t("set_macro_down"), "aria-label": t("set_macro_down") + " " + (i + 1), disabled: i === d.actions.length - 1, onclick: () => move(1) }, icon("down")),
         h("button", { class: "iconbtn", type: "button", title: t("set_macro_remove"), "aria-label": t("set_macro_remove") + " " + (i + 1), onclick: () => { d.actions.splice(i, 1); drawSteps(); changed(); } }, icon("trash")));
-      return h("li", { class: NET_TYPES.includes(step.type) || step.type === "profile" || step.type === "spotify" || step.type === "openrgb" || step.type === "scene" || step.type === "audio_output" ? "step net" : "step" }, h("span", { class: "n" }, String(i + 1)), kind, valueEditor(step, i), wait, acts,
+      return h("li", { class: NET_TYPES.includes(step.type) || step.type === "profile" || step.type === "spotify" || step.type === "openrgb" || step.type === "scene" || step.type === "audio_output" || step.type === "window" ? "step net" : "step" }, h("span", { class: "n" }, String(i + 1)), kind, valueEditor(step, i), wait, acts,
         features.offNote(step.type));
     }
 
@@ -391,6 +396,10 @@ export async function mountIn(el, makeFrame) {
     }
     if (step.type === "audio_output") {
       const ed = audioOutputEditor(step.value, () => set(ed.get().value), null, { help: false });
+      return ed.el;
+    }
+    if (step.type === "window") {
+      const ed = windowEditor(step.value, () => set(ed.get().value), null);
       return ed.el;
     }
     if (step.type === "openrgb") {

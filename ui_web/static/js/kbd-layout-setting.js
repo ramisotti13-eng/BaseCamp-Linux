@@ -27,5 +27,5 @@ export function keyboardLayoutPanel(device, scope) {
   bc.call(device + ".keyboard_layout", { lang: currentLang() }).then((r) => { if (scope.alive && r.ok) fill(r); });
   return h("div", { class: "panel", style: "margin-top:18px" },
     h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", style: "margin:0;font-weight:400" }, t("kbl_title"))),
-    h("div", { class: "grid2" }, h("div", null, h("label", { class: "lab", for: "kbl-select" }, t("kbl_label")), sel, note)));
+    h("div", { style: "margin-top:14px" }, h("label", { class: "lab", for: "kbl-select" }, t("kbl_label")), sel, note));   // one column: in half a column the choice was cut
 }

@@ -69,9 +69,11 @@ try:
                 # not end up in every controller's stderr.
                 # The prefix is core/brand.py NAME, written out: nothing of the
                 # application may be imported before the overlay is decided.
+                # Linux is "BaseCamp Linux", only Windows is "Alpenglow".
                 if os.environ.get("BASECAMP_OVERLAY_SKIPPED") != _ver:
-                    print("[Alpenglow] source overlay %s is %s this build (%s); not used"
-                          % (_ver, "older than" if _okey else "not comparable with", _bundled),
+                    _name = "Alpenglow" if sys.platform == "win32" else "BaseCamp Linux"
+                    print("[%s] source overlay %s is %s this build (%s); not used"
+                          % (_name, _ver, "older than" if _okey else "not comparable with", _bundled),
                           file=sys.stderr, flush=True)
                 os.environ["BASECAMP_OVERLAY_SKIPPED"] = _ver
             else:

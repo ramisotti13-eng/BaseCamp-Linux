@@ -40,6 +40,11 @@ def image_to_bgr(path, rotation=0, text=None):
     return _bgr(img)
 
 
+def bgr_to_pil(bgr):
+    """One key's BGR bytes (what _bgr makes) as an RGB PIL image."""
+    return Image.frombytes("RGB", (ICON_SIZE, ICON_SIZE), bgr, "raw", "BGR")
+
+
 def pil_to_bgr(pil_image, rotation=0):
     """A PIL image (a plugin's frame, any size) as the pad wants it."""
     img = pil_image.convert("RGB").resize((ICON_SIZE, ICON_SIZE), Image.LANCZOS)

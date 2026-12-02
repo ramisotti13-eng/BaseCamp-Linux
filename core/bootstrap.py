@@ -217,6 +217,11 @@ def build_core(scheduler=None, *, presence=None, transports=None, version="",
     # Virtual pads: their keys run the one key action dispatcher.
     from core.vpads.service import VpadsService
     app.add_service(VpadsService(app, root=os.path.join(CONFIG_DIR, "virtual_pads"), version=version))
+    # Downloads: icon packs and ready pads from the plugins repository (off until switched on).
+    from core.downloads import DownloadsService
+    app.add_service(DownloadsService(app, CONFIG_DIR, version=version))
+    from core.home_pins import HomePinsService
+    app.add_service(HomePinsService(app, CONFIG_DIR))
     # The tablet dashboard: its layout, and PC info and Now Playing while one is open.
     from core.dashboard.service import DashboardService
     app.add_service(DashboardService(app, CONFIG_DIR))
@@ -243,6 +248,9 @@ def build_core(scheduler=None, *, presence=None, transports=None, version="",
     # lighting, whose level wins, so it stops first and restores.
     from core.lighting_effects import LightingEffects
     app.add_service(LightingEffects(app))
+    # Notification keys: rules that flash a key, show an icon or open a page (off until switched on).
+    from core.notify_keys import NotifyKeysService
+    app.add_service(NotifyKeysService(app))
     # Live values on the Everest Max's display (timer, mic mute, Spotify),
     # through Monitor Mode's numbers. Off by default; no flash writes.
     from core.everest_live import EverestLive
@@ -252,6 +260,22 @@ def build_core(scheduler=None, *, presence=None, transports=None, version="",
     # The sound outputs for the "Sound output" key's form.
     from core import audio_keys
     audio_keys.install(app)
+    # What the Window key can do on this desktop, for its form.
+    from core import window_keys
+    window_keys.install(app)
+    # Weather, next calendar event and countdowns at zero (feeds fetched only while shown).
+    from core.livekeys.service import install as install_livekeys
+    install_livekeys(app)
+    # A window or a screen region across the DisplayPad's keys (after the DisplayPad itself is added).
+    from core.mirror.service import MirrorService
+    app.add_service(MirrorService(app))
+    # Sound keys: the sounds folder, the board of running sounds.
+    from core import sound_keys
+    from core.platform import virtual_mic as _vm_platform
+    if _vm_platform.supported():
+        from core.virtual_mic import VirtualMicService
+        app.add_service(VirtualMicService(app))
+    sound_keys.install(app)
     from core import scene_keys
     from core.scenes.service import ScenesService
     app.add_service(ScenesService(app))
@@ -264,6 +288,15 @@ def build_core(scheduler=None, *, presence=None, transports=None, version="",
     # entities. Off by default: no thread, no socket until it is turned on.
     from core.homeassistant import HomeAssistantService
     app.add_service(HomeAssistantService(app, version=version))
+    # Discord keys (mute, deafen, push to talk) through Discord's local RPC.
+    # Off by default: no thread, no socket until the feature is turned on.
+    from core import discord_keys
+    from core.discord import DiscordService
+    app.add_service(DiscordService(app))
+    discord_keys.set_lookup(lambda: app.service("discord"))
+    # Steam keys: the game that runs, the installed games (Steam's own files only).
+    from core import steam_keys
+    steam_keys.install(app)
 
     # The one key action dispatcher: OBS and the plugins' types are the
     # application's (gui: _obs_executor, _plugin_action_handler).
@@ -315,6 +348,8 @@ def build_core(scheduler=None, *, presence=None, transports=None, version="",
     app.add_service(device_images_service(app, downloader=downloader))
     app.add_service(make_icon_pack_service(app, downloader=downloader))
     app.add_service(images_service(app))
+    from core import key_designer
+    app.add_service(key_designer.make_service(app))
     app.add_service(plugin_host)
     from core.bugreport import BugReportService
     app.add_service(BugReportService(app, CONFIG_DIR, version=version))

@@ -325,6 +325,8 @@ def delete(path, out_dir=None):
     if os.path.dirname(real) != out_dir or not real.lower().endswith(EXTS) or not os.path.isfile(real):
         raise ImageError("not_allowed", "only your own pictures can be deleted")
     os.remove(real)
+    from core import key_designer
+    key_designer.remove_sidecar(real)
     return True
 
 

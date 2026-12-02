@@ -7,6 +7,7 @@ import { frame, statusBar, cmd, loadKeyboardInfo } from "./em-common.js";
 import { renderKeyboard, RING } from "../keyboard-flat.js";
 import { presetRow } from "../preset-row.js";
 import { PK_FX, PK_VARIANTS, fxSetting, typeOf, paintKeys, resetAll, writeParams, needsSave } from "../individuell.js";
+import { directionText } from "../effect-preview.js";
 
 // The effect list, as Base Camp shows it. A family groups the controller's variants (rainbow, two colours).
 const FAMILIES = [
@@ -155,7 +156,7 @@ export async function mount(el) {
     const speed = info.speed ? slider("fx-speed", t("em_speed"), "speed", 1, 100) : null;
     const bri = info.brightness ? slider("fx-bri", t("em_brightness"), "brightness", 0, 100) : null;
     if (info.direction && info.directions && info.directions.length) {
-      const sel = h("select", { class: "field", id: "fx-dir" }, info.directions.map((d) => h("option", { value: d }, d)));
+      const sel = h("select", { class: "field", id: "fx-dir" }, info.directions.map((d) => h("option", { value: d }, directionText(d))));
       sel.value = info.directions.includes(S.d.direction) ? S.d.direction : info.directions[0];
       S.d.direction = sel.value;
       sel.addEventListener("change", () => { S.d.direction = sel.value; preview(); });
@@ -380,7 +381,7 @@ export async function mount(el) {
       if (!p) return;
       const info = S.effects.get(p.effect) || {};
       if (info.direction && info.directions && info.directions.length) {
-        const dir = h("select", { class: "field", id: "ind-dir" }, info.directions.map((d) => h("option", { value: d }, d)));
+        const dir = h("select", { class: "field", id: "ind-dir" }, info.directions.map((d) => h("option", { value: d }, directionText(d))));
         if (!info.directions.includes(p.direction)) p.direction = info.directions[0];
         dir.value = p.direction;
         dir.addEventListener("change", () => { p.direction = dir.value; brushChanged(); });

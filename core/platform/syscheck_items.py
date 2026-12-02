@@ -40,7 +40,7 @@ LATER_FEATURES = {
 #: Whole feature switches (core/features.FEATURES) that come later on a system.
 LATER_SWITCHES = {
     LINUX: (),
-    WINDOWS: (),
+    WINDOWS: ("notify_keys",),
 }
 
 #: The name shown for a system without os-release.

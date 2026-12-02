@@ -6,6 +6,7 @@ import { artFor } from "../art.js";
 import { photoHint } from "../photo-hint.js";
 import { h, icon, clear, makeScope } from "../ui.js";
 import * as sys from "../system-check.js";
+import { pinCards } from "../pin-cards.js";
 
 const REPO = "https://github.com/ramisotti13-eng/BaseCamp-Linux";
 const LINKS = {
@@ -16,6 +17,7 @@ const LINKS = {
 
 let scope = null;
 let vpads = [];          // vpads.list: the virtual pads, for their card
+let pins = null;         // the pinned cards (pin-cards.js); kept while the home page is drawn again
 
 function card(d) {
   const present = devices.isPresent(d.id);
@@ -59,8 +61,10 @@ function vpadCard(pads) {
       svg,
       h("a", { class: "cta", href: "#/displaypad/pads" }, icon("plus"), t("vp_home_btn")));
   }
-  const shown = pads.slice(0, 3);
-  const more = pads.length - shown.length;
+  // The pads in the user's order (vpads.list); a pad pinned to the home page has its own card below.
+  const loose = pads.filter((p) => p.home !== true);
+  const shown = loose.slice(0, 3);
+  const more = loose.length - shown.length;
   return h("section", { class: "dev vpcard", "aria-label": t("vp_rail") },
     h("div", { class: "acc" }), h("div", { class: "eyebrow h" }, t("home_type_vpads")), h("h2", { class: "name h" }, t("vp_rail")),
     h("ul", { class: "vplinks" },
@@ -119,6 +123,7 @@ function render(el, version) {
     list.length ? null : h("p", { class: "home-empty" }, t("home_no_devices")),
     deniedNotice(),
     h("div", { class: "devices" }, cards),
+    pins ? pins.el : null,
     h("div", { class: "banners" },
       banner("b1", t("home_help_eyebrow"), t("home_help_title"), LINKS.help),
       banner("b2", t("home_plugins_eyebrow"), t("home_plugins_title"), LINKS.plugins, [icon("wrench"), t("home_plugins_btn")])),
@@ -145,15 +150,40 @@ async function getVersion() {
 
 export async function mount(el) {
   scope = makeScope();
+  const sc = scope;           // this mount's scope: `scope` is another one (or null) once Home was left during a load
   vpads = [];
+  // The pins of the home page: a row of live cards under the devices (not on a phone: its menu has them).
+  pins = bc.remote ? null : pinCards({ onOpen: openPin });
+  if (pins) scope.add(() => pins.dispose());
   let version = "";
   render(el, version);
   scope.add(devices.onChange(() => render(el, version)));
   scope.add(devices.onPhotos(() => render(el, version)));
+  // pinning or unpinning a pad moves it out of or back into the Virtual pads card: an unpinned
+  // pad stayed missing from it until the page was opened again
+  for (const topic of ["home.changed", "vpads.changed"]) {
+    sc.on(topic, async () => {
+      const fresh = await loadVpads();
+      if (!sc.alive) return;
+      vpads = fresh;
+      render(el, version);
+    });
+  }
   const [v, pads] = await Promise.all([getVersion(), loadVpads()]);
+  if (!sc.alive) return;
   version = v;
   vpads = pads;
-  if (scope.alive) render(el, version);
+  render(el, version);
 }
 
-export function unmount() { if (scope) scope.dispose(); scope = null; }
+/** A pinned card's title: the page (shown on the pad first) or the pad, in their own screens. */
+async function openPin(pin) {
+  if (pin.kind === "dp") {
+    if (pin.present && !pin.on_pad) await bc.call("displaypad.switch_page", { page: pin.page });
+    location.hash = "#/displaypad/keys";
+  } else {
+    location.hash = "#/displaypad/pads/" + encodeURIComponent(pin.pad);
+  }
+}
+
+export function unmount() { if (scope) scope.dispose(); scope = null; pins = null; }

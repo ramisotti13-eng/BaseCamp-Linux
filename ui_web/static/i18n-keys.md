@@ -52,6 +52,8 @@ Add these to `lang/en.json` and `lang/de.json`. The page works without them (Eng
 | `settings_saved` | Saved | Gespeichert |
 | `settings_remember_window` | Remember the window size | Fenstergröße merken |
 | `settings_remember_window_hint` | Off: the window opens at 1280 × 720 every time, as in Mountain's Base Camp. | Aus: das Fenster öffnet jedes Mal mit 1280 × 720, wie im Base Camp von Mountain. |
+| `settings_animations` | Animations on keys | Animationen auf Tasten |
+| `settings_animations_hint` | Moving pictures that Alpenglow draws itself, such as the weather symbols, stay still when this is off. Your own GIFs are not affected. | Bewegte Bilder, die Alpenglow selbst zeichnet, etwa die Wettersymbole, stehen still, wenn das aus ist. Eigene GIFs bleiben unberührt. |
 | `set_rail_general` | General | Allgemein |
 | `set_macro_discard_msg` | This macro has changes that were not saved. Discard them? | Dieses Makro hat ungespeicherte Änderungen. Verwerfen? |
 | `set_macro_delete_confirm` | Delete macro "{name}"? Keys that use it will do nothing. | Makro "{name}" löschen? Tasten, die es nutzen, tun dann nichts. |
@@ -189,12 +191,12 @@ UI-3 (Everest Max), also in `strings.js`:
 | `em_layout` | Key labels | Tastenbeschriftung |
 | `em_key_led` | Key {key}, LED {n} | Taste {key}, LED {n} |
 | `em_ring_led` | Ring LED {n} | Ring-LED {n} |
-| `em_dock_name_prev` | Pre Track | Pre Track |
-| `em_dock_name_next` | Next Track | Next Track |
+| `em_dock_name_prev` | Pre Track | Vorheriger Titel |
+| `em_dock_name_next` | Next Track | Nächster Titel |
 | `em_dock_name_play` | Play/Pause | Play/Pause |
-| `em_dock_name_mute` | Mute | Mute |
-| `em_dock_name_scroll_l` | Scroll L | Scroll L |
-| `em_dock_name_scroll_r` | Scroll R | Scroll R |
+| `em_dock_name_mute` | Mute | Stumm |
+| `em_dock_name_scroll_l` | Scroll L | Nach links scrollen |
+| `em_dock_name_scroll_r` | Scroll R | Nach rechts scrollen |
 | `em_dock_help` | Custom mode must be active on the dial for the media dock buttons to work with alternative functions. | Der benutzerdefinierte Modus muss aktiv sein, damit die Media Dock-gebundenen Tasten mit alternativen Funktionen arbeiten können. |
 | `em_picture_path` | Path of a picture file | Pfad einer Bilddatei |
 | `em_flash_note` | A picture is written into the keyboard's flash: this takes 45 to 60 seconds. You can keep using the app meanwhile; do not unplug the keyboard. | Ein Bild wird in den Flash der Tastatur geschrieben: das dauert 45 bis 60 Sekunden. Die App bleibt währenddessen nutzbar; die Tastatur nicht abstecken. |
@@ -219,7 +221,12 @@ UI-3 (Everest Max), also in `strings.js`:
 | `em_job_command` | Running a controller command… | Controller-Befehl läuft… |
 | `em_job_clean_start` | Starting Monitor Mode… | Monitor-Modus startet… |
 | `em_job_dpush` | Writing a plugin picture to a D-key… | Plugin-Bild wird auf eine D-Taste geschrieben… |
-| `em_job_other` | Working ({kind})… | Arbeitet ({kind})… |
+| `em_job_board_read` | Reading the keyboard settings… | Tastatureinstellungen werden gelesen… |
+| `em_job_board_write` | Saving the keyboard settings… | Tastatureinstellungen werden gespeichert… |
+| `em_job_dbutton_push` | Writing a plugin picture to a D key… | Plugin-Bild wird auf eine D-Taste geschrieben… |
+| `em_job_hold` | Waiting for the keyboard… | Wartet auf die Tastatur… |
+| `em_job_per_key_preview` | Sending the preview… | Vorschau wird gesendet… |
+| `em_job_other` | Working… | Arbeitet… |
 | `em_job_retry` | retry {n} | neuer Versuch {n} |
 | `em_main_same` | The display shows this picture already | Das Display zeigt dieses Bild bereits |
 | `em_main_done` | Picture written to the display | Bild auf das Display geschrieben |
@@ -244,7 +251,7 @@ UI-3 (Everest Max), also in `strings.js`:
 | `em_dd_no_answer` | The keyboard did not answer, so these settings can't be changed right now: {err} | Die Tastatur hat nicht geantwortet, deshalb lassen sich diese Einstellungen gerade nicht ändern: {err} |
 | `em_dd_reload` | Read again | Erneut lesen |
 | `em_dd_failed` | Dial settings not saved: {err} | Drehrad-Einstellungen nicht gespeichert: {err} |
-| `em_rail_macro` | Macro | Macro |
+| `em_rail_macro` | Macro | Makro |
 | `em_dd_custom_tip` | Custom mode must be active for the keys bound to the media dock to work with alternative functions | Der benutzerdefinierte Modus muss aktiv sein, damit die Media Dock-gebundenen Tasten mit alternativen Funktionen arbeiten können |
 | `em_dd_clock_type` | Clock type | Uhren-Typ |
 | `em_dd_screensaver_title` | Screensaver | Bildschirmschoner |
@@ -293,6 +300,7 @@ UI-3 (Everest Max), also in `strings.js`:
 | `em_fw_read` | Read again | Erneut lesen |
 | `em_fw_reading` | Reading the versions… | Versionen werden gelesen… |
 | `em_fw_busy` | A picture is being written to the keyboard; read the versions again in a minute. | Gerade wird ein Bild in die Tastatur geschrieben; lies die Versionen in einer Minute erneut. |
+| `em_fw_claimed` | Versions not read: another program holds the keyboard (a second copy of this app, OpenRGB or the like). Close it and open this page again. | Versionen nicht gelesen: Ein anderes Programm hält die Tastatur (eine zweite Kopie dieser App, OpenRGB oder Ähnliches). Schließe es und öffne diese Seite erneut. |
 | `em_fw_failed` | Versions not read: {err} | Versionen nicht gelesen: {err} |
 | `em_fw_help` | Read from the keyboard; Monitor Mode pauses for a moment. | Wird von der Tastatur gelesen; der Monitor-Modus pausiert dafür kurz. |
 | `em_job_versions` | Reading the firmware versions… | Firmware-Versionen werden gelesen… |
@@ -370,13 +378,10 @@ Existing keys reused (already in `lang/*.json`, no action): `ui_cancel`, `ui_ok`
 | `dp_insp_hint_ph` | A few words, shown when the page comes up | Ein paar Worte, erscheinen beim Seitenwechsel |
 | `dp_on_hold` | When held | Beim Halten |
 | `dp_hold_ms` | Held for (ms) | Halten ab (ms) |
-| `dp_on_release` | When let go | Beim Loslassen |
+| `dp_on_release` | On release | Beim Loslassen |
+| `dp_on_press` | On press | Beim Drücken |
 | `dp_repeat_held` | Repeat while held | Wiederholen, solange gehalten |
 | `dp_repeat_every` | Every (ms) | Alle (ms) |
-| `dp_toggle_key` | Two states (toggle) | Zwei Zustände (Umschalter) |
-| `dp_toggle_help` | Each press runs the action of the state the key is in, then switches to the other state and shows its image. Without a second image the key keeps its own. A toggle key has no double-click, hold, release or repeat. | Jeder Druck führt die Aktion des aktuellen Zustands aus, wechselt dann in den anderen Zustand und zeigt dessen Bild. Ohne zweites Bild behält die Taste ihr eigenes. Eine Umschalttaste hat keinen Doppelklick, kein Halten, kein Loslassen und kein Wiederholen. |
-| `dp_toggle_action` | Second state: action | Zweiter Zustand: Aktion |
-| `dp_toggle_image` | Second state: image | Zweiter Zustand: Bild |
 | `key_copy` | Copy | Kopieren |
 | `key_copy_title` | Copy this key: its action, picture and text | Diese Taste kopieren: Aktion, Bild und Text |
 | `key_paste` | Paste | Einfügen |
@@ -672,10 +677,15 @@ Wird in {n}s zurückgesetzt... |
 | `net_payload` | Message | Nachricht |
 | `net_retain` | Retain the message on the broker | Nachricht im Broker behalten (retain) |
 | `net_mqtt_help` | Plain MQTT 3.1.1 without encryption, QoS 0. A red flash on the key means the broker refused or did not answer within 5 seconds. The password is secret: a phone sees it as <hidden>. | Einfaches MQTT 3.1.1 ohne Verschlüsselung, QoS 0. Ein rotes Blinken der Taste heißt: Der Broker hat abgelehnt oder nicht in 5 Sekunden geantwortet. Das Passwort ist geheim: Ein Handy sieht es als <hidden>. |
+| `profile_default_name` | Default profile | Standardprofil |
+| `profile_new_name` | Profile {n} | Profil {n} |
+| `profile_copy_suffix` |  copy |  Kopie |
 | `profile_key_device` | Device | Gerät |
 | `profile_key_profile` | Profile | Profil |
 | `profile_key_next` | Next profile | Nächstes Profil |
 | `profile_key_previous` | Previous profile | Vorheriges Profil |
+| `profile_key_page` | Then show this page (DisplayPad) | Danach diese Seite zeigen (DisplayPad) |
+| `profile_key_page_ph` | Page name, empty for none | Seitenname, leer für keine |
 | `profile_key_missing` | {name} (missing) | {name} (fehlt) |
 | `profile_key_help` | The next and previous profile follow the order of the profiles page and start over at the end. A red flash on the key means the profile no longer exists. In a macro, the steps after this one already run on the new profile. | Nächstes und vorheriges Profil folgen der Reihenfolge der Profile-Seite und fangen am Ende von vorn an. Ein rotes Blinken der Taste heißt: Das Profil gibt es nicht mehr. In einem Makro laufen die Schritte danach schon im neuen Profil. |
 | `action_type_spotify` | Spotify | Spotify |
@@ -734,6 +744,7 @@ Wird in {n}s zurückgesetzt... |
 | `dp_pcinfo_disk` | Disk (/) | Datenträger (/) |
 | `dp_pcinfo_net` | Network (MB/s) | Netzwerk (MB/s) |
 | `dp_pcinfo_gpu` | GPU load | GPU-Auslastung |
+| `dp_pcinfo_cpu_temp` | CPU temperature | CPU-Temperatur |
 | `dp_energy_title` | Energy saving | Energiesparen |
 | `dp_auto_off_label` | Turn off after | Ausschalten nach |
 | `dp_auto_off_help` | After this long without a key press the keys go dark. The next press only turns them back on. | Nach dieser Zeit ohne Tastendruck werden die Tasten dunkel. Der nächste Druck schaltet sie nur wieder ein. |
@@ -774,7 +785,8 @@ Wird in {n}s zurückgesetzt... |
 | `emk_fn_url` | Run browser | Browser starten |
 | `emk_fn_app` | Run program | Programm ausführen |
 | `emk_fn_folder` | Open folder | Ordner öffnen |
-| `emk_fn_macro` | Run macro | Macro ausführen |
+| `emk_macro_gone` | a deleted macro | ein gelöschtes Makro |
+| `emk_fn_macro` | Run macro | Makro ausführen |
 | `emk_fn_media` | Media | Medien |
 | `emk_fn_shortcut` | Keyboard shortcuts | Tastenkombinationen |
 | `emk_fn_hotkey` | Hotkey switch | Hotkey-Wechsel |
@@ -808,8 +820,9 @@ Wird in {n}s zurückgesetzt... |
 | `emk_profile_p4` | Profile 4 | Profil 4 |
 | `emk_profile_p5` | Profile 5 | Profil 5 |
 | `emk_profile_cycle` | Profile cycle | Profilzyklus |
-| `emk_profile_prev` | Previous Profile | Previous Profile |
-| `emk_profile_next` | Next Profile | Next Profile |
+| `emk_dkey_name` | Display key {n} | Display-Taste {n} |
+| `emk_profile_prev` | Previous Profile | Vorheriges Profil |
+| `emk_profile_next` | Next Profile | Nächstes Profil |
 | `emk_mods` | Modifiers | Zusatztasten |
 | `emk_mod_ctrl` | CTRL | STRG |
 | `emk_mod_shift` | SHIFT | UMSCHALT |
@@ -846,7 +859,7 @@ Wird in {n}s zurückgesetzt... |
 | `prof_program_none` | No program chosen | Kein Programm gewählt |
 | `prof_program_clear` | Remove program | Programm entfernen |
 | `prof_browse` | Browse | Durchsuchen |
-| `prof_duplicate` | Duplicate | Duplikat |
+| `prof_duplicate` | Duplicate | Duplizieren |
 | `prof_reset` | Reset to default settings | Auf Standardeinstellungen zurücksetzen |
 | `prof_reset_ok` | Reset | Zurücksetzen |
 | `prof_reset_confirm` | Reset "{name}" to the default settings? Its key binding, lighting and pictures are lost. | "{name}" auf die Standardeinstellungen zurücksetzen? Tastenbelegung, Beleuchtung und Bilder gehen verloren. |
@@ -884,7 +897,7 @@ Wird in {n}s zurückgesetzt... |
 
 ## DisplayPad fullscreen (dp-keys.js)
 
-| Key | English | German |
+| key | English | German |
 |---|---|---|
 | `dp_fullscreen_remove` | Remove fullscreen | Vollbild entfernen |
 | `dp_fullscreen_removed` | Fullscreen removed | Vollbild entfernt |
@@ -895,7 +908,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 
 ## DisplayPad start-up picture (dp-settings.js)
 
-| Key | English | German |
+| key | English | German |
 |---|---|---|
 | `dp_startup_title` | Start-up picture | Startbild |
 | `dp_startup_help` | The picture the DisplayPad shows when it is plugged in (800 x 240). It is stored in the DisplayPad. | Das Bild, das der DisplayPad beim Einstecken zeigt (800 × 240). Es wird im DisplayPad gespeichert. |
@@ -961,6 +974,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `vp_tpl_empty` | Empty | Leer |
 | `vp_tpl_empty_desc` | A blank pad. You add the keys yourself. | Ein leeres Pad. Die Tasten fügst du selbst hinzu. |
 | `vp_tpl_pages` | {n} pages | {n} Seiten |
+| `vp_tpl_left_out` | Without {names} (Settings > Features) some of its keys are left out. | Ohne {names} (Einstellungen > Funktionen) fehlen einige ihrer Tasten. |
 | `vp_tpl_start` | Start from {name} | Mit {name} beginnen |
 | `vp_tpl_load_err` | The ready-made pads could not be loaded: {err} | Die fertigen Pads konnten nicht geladen werden: {err} |
 | `tpl_media` | Media | Medien |
@@ -974,28 +988,28 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `tpl_streaming` | Streaming | Streaming |
 | `tpl_streaming_desc` | Mic mute, record and stream status, a scene, a timer and a text. | Mikrofon stumm, Aufnahme- und Stream-Status, eine Szene, ein Timer und ein Text. |
 | `tpl_prev` | Previous | Vorheriger |
-| `tpl_play` | Play/Pause | Wiedergabe |
+| `tpl_play` | Play/Pause | Play/Pause |
 | `tpl_next` | Next | Nächster |
 | `tpl_mute` | Mute | Stumm |
 | `tpl_vol_down` | Volume - | Leiser |
 | `tpl_vol_up` | Volume + | Lauter |
-| `tpl_ha_toggle` | Light toggle | Licht umschalten |
+| `tpl_ha_toggle` | Light on/off | Licht |
 | `tpl_ha_on` | Light on | Licht an |
 | `tpl_ha_off` | Light off | Licht aus |
 | `tpl_ha_scene` | Scene | Szene |
-| `tpl_ha_switch` | Switch toggle | Schalter umschalten |
-| `tpl_ha_fan` | Fan toggle | Ventilator umschalten |
-| `tpl_ha_cover` | Cover toggle | Rollo umschalten |
-| `tpl_ha_script` | Run script | Skript starten |
+| `tpl_ha_switch` | Switch | Schalter |
+| `tpl_ha_fan` | Fan | Lüfter |
+| `tpl_ha_cover` | Cover | Rollo |
+| `tpl_ha_script` | Script | Skript |
 | `tpl_more` | More | Mehr |
 | `tpl_back` | Back | Zurück |
 | `tpl_page_lights` | Lights | Lampen |
 | `tpl_page_switches` | Switches | Schalter |
-| `tpl_brb` | Be right back | Bin gleich zurück |
+| `tpl_brb` | Back soon | Gleich da |
 | `tpl_spotify` | Spotify | Spotify |
 | `tpl_spotify_desc` | Play, skip, song info, volume and one playlist key for the Spotify app. | Wiedergabe, Titelwechsel, Titelanzeige, Lautstärke und eine Playlist-Taste für die Spotify-App. |
 | `tpl_sp_prev` | Previous | Zurück |
-| `tpl_sp_play` | Play / Pause | Start / Pause |
+| `tpl_sp_play` | Play/Pause | Play/Pause |
 | `tpl_sp_next` | Next | Weiter |
 | `tpl_sp_vol_down` | Volume - | Leiser |
 | `tpl_sp_vol_up` | Volume + | Lauter |
@@ -1669,15 +1683,15 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `feat_group_keys` | Extra keys | Zusatz-Tasten |
 | `feat_group_other` | Other | Sonstiges |
 | `feat_settings_link` | Settings | Einstellungen |
-| `feat_now_on` | {name} is on | {name} ist eingeschaltet |
-| `feat_now_off` | {name} is off | {name} ist ausgeschaltet |
+| `feat_now_on` | Switched on: {name} | Eingeschaltet: {name} |
+| `feat_now_off` | Switched off: {name} | Ausgeschaltet: {name} |
 | `feat_unavailable` | Not available in this start. | In diesem Start nicht verfügbar. |
 | `feat_none` | No optional features are known to this core. | Dieser Kern kennt keine optionalen Funktionen. |
-| `feat_type_off` | {name} is switched off. | {name} ist ausgeschaltet. |
+| `feat_type_off` | Switched off: {name}. | Ausgeschaltet: {name}. |
 | `feat_type_off_short` | {name} (switched off) | {name} (ausgeschaltet) |
 | `feat_open_page` | Settings > Features | Einstellungen > Funktionen |
-| `feat_blocked_toast` | {name} is switched off (Settings > Features) | {name} ist ausgeschaltet (Einstellungen > Funktionen) |
-| `feat_page_off` | {name} is switched off | {name} ist ausgeschaltet |
+| `feat_blocked_toast` | Switched off: {name} (Settings > Features) | Ausgeschaltet: {name} (Einstellungen > Funktionen) |
+| `feat_page_off` | Switched off: {name} | Ausgeschaltet: {name} |
 | `feat_spotify` | Spotify | Spotify |
 | `feat_spotify_desc` | Keys and macro steps for the Spotify app: play, skip, volume, playlists. | Tasten und Makro-Schritte für die Spotify-App: abspielen, springen, Lautstärke, Playlists. |
 | `feat_openrgb` | OpenRGB | OpenRGB |
@@ -1768,3 +1782,424 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `settings_update_setup_started` | The setup is running: Alpenglow closes and starts again in a moment. | Das Setup läuft: Alpenglow wird beendet und startet gleich wieder. |
 | `home_type_vpads` | On the phone or in a window | Auf dem Handy oder im Fenster |
 | `vp_home_more` | +{n} more | +{n} weitere |
+| `action_type_sound` | Sound | Sound |
+| `action_type_sound_hint` | Plays a sound file from your sounds folder when the key is pressed. | Spielt beim Drücken eine Klangdatei aus deinem Sounds-Ordner ab. |
+| `action_type_sound_stop` | Stop sounds | Sounds stoppen |
+| `macro_step_sound` | Sound | Sound |
+| `macro_step_sound_stop` | Stop sounds | Sounds stoppen |
+| `feat_soundboard_mic` | Sound keys into the microphone | Sound-Tasten ins Mikrofon |
+| `feat_soundboard_mic_desc` | Linux: a microphone "Alpenglow Microphone" carries your microphone and the sounds, for Discord, games or OBS. Pick it there once. | Linux: Ein Mikrofon "Alpenglow Microphone" überträgt dein Mikrofon und die Sounds, für Discord, Spiele oder OBS. Dort einmal auswählen. |
+| `snd_pick` | Pick a sound | Sound wählen |
+| `snd_none_yet` | No sound yet: add a file | Noch kein Sound: füge eine Datei hinzu |
+| `snd_file` | Sound | Sound |
+| `snd_add` | Add a sound file... | Sounddatei hinzufügen... |
+| `snd_missing` | {name} (missing) | {name} (fehlt) |
+| `snd_volume` | Volume | Lautstärke |
+| `snd_mode` | On press | Beim Drücken |
+| `snd_mode_play` | Play (again on each press) | Abspielen (bei jedem Druck erneut) |
+| `snd_mode_toggle` | Play, press again to stop | Abspielen, erneut drücken zum Stoppen |
+| `snd_mode_restart` | Start from the beginning | Von vorn beginnen |
+| `snd_to_mic` | Also into the microphone | Auch ins Mikrofon |
+| `snd_mic_off_hint` | Switch on "Sound keys into the microphone" under Settings > Features. | Schalte "Sound-Tasten ins Mikrofon" unter Einstellungen > Funktionen ein. |
+| `snd_mic_windows_hint` | Needs the free VB-Audio Virtual Cable ("CABLE Input"). Alpenglow does not install it. | Braucht das kostenlose VB-Audio Virtual Cable ("CABLE Input"). Alpenglow installiert es nicht. |
+| `snd_mic_wav_only` | On Windows only WAV files go into the cable. | Unter Windows gehen nur WAV-Dateien ins Kabel. |
+| `sk_title` | Sound keys | Sound-Tasten |
+| `sk_mic` | Your microphone | Dein Mikrofon |
+| `sk_mic_default` | System default | Systemstandard |
+| `sk_mic_help` | The microphone that goes into Alpenglow Microphone together with the sounds. | Das Mikrofon, das zusammen mit den Sounds in das Alpenglow Microphone geht. |
+| `sk_mic_fallback` | The chosen microphone was not found, the default is used. | Das gewählte Mikrofon wurde nicht gefunden, der Standard wird benutzt. |
+| `sk_mic_none` | No microphone found. | Kein Mikrofon gefunden. |
+| `sk_mic_missing` | {name} (not connected) | {name} (nicht angeschlossen) |
+| `snd_mic_choose_hint` | Choose the microphone under Settings > Sound keys. | Das Mikrofon wählst du unter Einstellungen > Sound-Tasten. |
+| `snd_no_player` | Playing needs pw-play (PipeWire) or paplay. | Zum Abspielen wird pw-play (PipeWire) oder paplay gebraucht. |
+| `snd_too_large` | The file is bigger than 20 MB. | Die Datei ist größer als 20 MB. |
+| `snd_bad_format` | Not a sound file this system can play (WAV, OGG, Opus, FLAC, MP3; Windows: WAV, MP3). | Keine Sounddatei, die dieses System abspielen kann (WAV, OGG, Opus, FLAC, MP3; Windows: WAV, MP3). |
+| `snd_preview` | Listen | Anhören |
+| `snd_stop_btn` | Stop | Stopp |
+| `snd_stop_all` | All sounds | Alle Sounds |
+| `snd_phone_hint` | New sound files are added on the PC. | Neue Sounddateien werden am PC hinzugefügt. |
+| `dp_steps_title` | Steps | Schritte |
+| `dp_steps_help` | The key runs its action, then these steps in order. A pause waits before its step. | Die Taste führt ihre Aktion aus, dann diese Schritte der Reihe nach. Eine Pause wartet vor ihrem Schritt. |
+| `dp_step_add` | + Step | + Schritt |
+| `dp_step_wait` | Wait before (ms) | Vorher warten (ms) |
+| `dp_step_up` | Move up | Nach oben |
+| `dp_step_down` | Move down | Nach unten |
+| `dp_step_remove` | Remove step | Schritt entfernen |
+| `dp_step_limit` | At most {n} steps | Höchstens {n} Schritte |
+| `dp_run_restart` | A new press starts the list again | Ein neuer Druck startet die Liste neu |
+| `dp_run_stop` | Stop at an error | Bei einem Fehler anhalten |
+| `dp_states_key` | Several states | Mehrere Zustände |
+| `dp_states_help` | Each press runs the action of the state the key is in and moves on to the next state and its picture. | Jeder Druck führt die Aktion des Zustands aus, in dem die Taste ist, und geht weiter zum nächsten Zustand mit seinem Bild. |
+| `dp_state_n` | State {n} | Zustand {n} |
+| `dp_state_name_ph` | Name (optional) | Name (optional) |
+| `dp_state_name` | Name | Name |
+| `dp_state_own` | State 1 is the key itself: its action above and its picture below the states. | Zustand 1 ist die Taste selbst: ihre Aktion oben und ihr Bild unter den Zuständen. |
+| `dp_state_add` | + State | + Zustand |
+| `dp_state_remove` | Remove state | Zustand entfernen |
+| `dp_state_image` | Picture of this state | Bild dieses Zustands |
+| `action_type_set_state` | Set a key's state | Zustand einer Taste setzen |
+| `dp_set_state_next` | Next state | Nächster Zustand |
+| `dp_error_page_not_last` | A page switch can only be the last step. | Ein Seitenwechsel kann nur der letzte Schritt sein. |
+| `action_type_popup` | Menu | Menü |
+| `dp_menu_items` | Menu items | Menüpunkte |
+| `dp_menu_help` | A press opens these items on the keys around this one, on the same page. This key closes the menu again. | Ein Druck öffnet diese Punkte auf den Tasten rundherum, auf derselben Seite. Diese Taste schließt das Menü wieder. |
+| `dp_menu_add` | + Item | + Punkt |
+| `dp_menu_remove` | Remove item | Punkt entfernen |
+| `dp_menu_text` | Text | Text |
+| `dp_menu_place` | Where the items go | Wo die Punkte erscheinen |
+| `dp_menu_place_nearest` | Nearest first | Nächste zuerst |
+| `dp_menu_place_fixed` | On the keys I choose | Auf den Tasten, die ich wähle |
+| `dp_menu_slot` | Key | Taste |
+| `dp_menu_close_choice` | Close after a choice | Nach einer Wahl schließen |
+| `dp_menu_timeout` | Close after (s, 0 = never) | Schließen nach (s, 0 = nie) |
+| `dp_menu_template` | Start from | Vorlage |
+| `dp_menu_template_none` | None, add the items yourself | Keine, Punkte selbst anlegen |
+| `dp_menu_template_replace` | Replace the items with this template? | Die Punkte durch diese Vorlage ersetzen? |
+| `dp_menu_tpl_pc_info` | PC info | PC-Info |
+| `dp_menu_tpl_media` | Media | Medien |
+| `dp_menu_tpl_outputs` | Sound outputs | Tonausgaben |
+| `dp_menu_tpl_obs` | OBS scenes | OBS-Szenen |
+| `dp_menu_limit` | At most 11 items | Höchstens 11 Punkte |
+| `dp_menu_close` | Close menu | Menü schließen |
+| `dp_error_nested_menu` | A menu cannot open another menu. | Ein Menü kann kein weiteres Menü öffnen. |
+| `dp_error_too_many_steps` | Too many steps (at most 20). | Zu viele Schritte (höchstens 20). |
+
+## Live keys (key-action-form.js, core/livekeys)
+
+| key | English | German |
+|---|---|---|
+| `action_type_weather` | Weather | Wetter |
+| `action_type_weather_hint` | Temperature and sky for a place, from Open-Meteo every 30 minutes. Only the place's coordinates are sent. | Temperatur und Himmel für einen Ort, von Open-Meteo alle 30 Minuten. Nur die Koordinaten des Orts werden gesendet. |
+| `action_type_calendar` | Next appointment | Nächster Termin |
+| `action_type_calendar_hint` | The next event of a calendar (an ICS address or file), every 10 minutes. | Der nächste Termin eines Kalenders (eine ICS-Adresse oder Datei), alle 10 Minuten. |
+| `action_type_countdown` | Countdown | Countdown |
+| `action_type_countdown_hint` | Counts down to a date and time and runs its steps at zero. | Zählt bis zu einem Datum und einer Uhrzeit herunter und führt bei null seine Schritte aus. |
+| `feat_info_keys` | Weather and calendar keys | Wetter- und Kalendertasten |
+| `feat_info_keys_desc` | DisplayPad keys that show the weather (Open-Meteo) or your next appointment. They reach the internet. | DisplayPad-Tasten, die das Wetter (Open-Meteo) oder deinen nächsten Termin zeigen. Sie gehen ins Internet. |
+| `lk_place` | Place | Ort |
+| `lk_search` | Search | Suchen |
+| `lk_no_place` | No place found. | Kein Ort gefunden. |
+| `lk_unit` | Unit | Einheit |
+| `lk_minmax` | Show lowest and highest | Tiefst- und Höchstwert zeigen |
+| `lk_cal_source` | Calendar address or file | Kalenderadresse oder Datei |
+| `lk_cal_help` | For Google Calendar: Settings, your calendar, "Secret address in iCal format". The address stays on this PC. | Für Google Kalender: Einstellungen, dein Kalender, "Privatadresse im iCal-Format". Die Adresse bleibt auf diesem PC. |
+| `lk_cal_phone` | The calendar address can only be set on the PC. | Die Kalenderadresse kann nur am PC eingestellt werden. |
+| `lk_cal_name` | Name on the key | Name auf der Taste |
+| `lk_at` | Date and time | Datum und Uhrzeit |
+| `lk_label` | Label | Beschriftung |
+| `lk_sound` | Sound at zero | Ton bei null |
+| `lk_at_zero` | At zero | Bei null |
+| `lk_at_zero_help` | Runs once when the countdown reaches zero, whether or not this page is shown. Page, back and key changes are skipped. A press of this key does not run them. | Läuft einmal, wenn der Countdown null erreicht, auch wenn diese Seite nicht gezeigt wird. Seitenwechsel, Zurück und Tastenänderungen werden übersprungen. Ein Druck auf diese Taste führt sie nicht aus. |
+| `lk_today` | Today | Heute |
+| `lk_tomorrow` | Tomorrow | Morgen |
+| `lk_now` | now | jetzt |
+| `lk_all_day` | All day | Ganztägig |
+| `lk_no_events` | No events | Keine Termine |
+| `lk_setup` | Set up on the PC | Am PC einrichten |
+| `lk_loading` | ... | ... |
+| `lk_unit_days` | days | Tage |
+| `lk_unit_hours` | hours | Std. |
+| `lk_unit_minutes` | min | Min. |
+| `lk_wd_0` | Mon | Mo |
+| `lk_wd_1` | Tue | Di |
+| `lk_wd_2` | Wed | Mi |
+| `lk_wd_3` | Thu | Do |
+| `lk_wd_4` | Fri | Fr |
+| `lk_wd_5` | Sat | Sa |
+| `lk_wd_6` | Sun | So |
+| `lk_err_no_answer` | Open-Meteo did not answer. | Open-Meteo hat nicht geantwortet. |
+| `lk_err_off` | Switch on "Weather and calendar keys" on the Features page first. | Schalte zuerst "Wetter- und Kalendertasten" auf der Seite Funktionen ein. |
+| `lk_err_busy` | One search at a time, please wait a moment. | Immer nur eine Suche, bitte einen Moment warten. |
+| `dp_error_menu_countdown` | A countdown cannot be a menu item. | Ein Countdown kann kein Menüpunkt sein. |
+| `lk_err_http_429` | Open-Meteo is busy, please try again in a minute. | Open-Meteo ist ausgelastet, bitte in einer Minute noch einmal versuchen. |
+| `lk_err_bad_answer` | The answer could not be read. | Die Antwort konnte nicht gelesen werden. |
+| `lk_err_too_large` | The answer is too large. | Die Antwort ist zu groß. |
+| `lk_past` | This time is in the past: the countdown will not fire. | Diese Zeit liegt in der Vergangenheit: der Countdown löst nicht aus. |
+| `feat_notify_keys` | Notification keys | Benachrichtigungstasten |
+| `feat_notify_keys_desc` | Desktop notifications flash a key, show the app's icon or open a page. | Desktop-Benachrichtigungen lassen eine Taste blinken, zeigen das Symbol der App oder öffnen eine Seite. |
+| `nk_rail` | Notifications | Meldungen |
+| `nk_title` | Notification keys | Benachrichtigungstasten |
+| `nk_intro` | Rules on the app and the text of a desktop notification make a key flash, show the app's icon or open a page. | Regeln für App und Text einer Desktop-Benachrichtigung lassen eine Taste blinken, zeigen das Symbol der App oder öffnen eine Seite. |
+| `nk_add` | Add a rule | Regel hinzufügen |
+| `nk_remove` | Remove this rule | Diese Regel entfernen |
+| `nk_enabled` | On | An |
+| `nk_rule_n` | Rule {n} | Regel {n} |
+| `nk_rule_name` | Name | Name |
+| `nk_app` | App | App |
+| `nk_any_app` | Any app | Jede App |
+| `nk_text` | Text contains | Text enthält |
+| `nk_text_privacy` | The text is checked on this PC the moment the notification arrives and then forgotten. | Der Text wird auf diesem PC in dem Moment geprüft, in dem die Benachrichtigung eintrifft, und danach vergessen. |
+| `nk_effect` | What to show | Was gezeigt wird |
+| `nk_effect_flash` | Flash a colour | Farbe blinken |
+| `nk_effect_icon` | Show the app's icon or a picture | Symbol der App oder ein Bild zeigen |
+| `nk_effect_page` | Open a page | Eine Seite öffnen |
+| `nk_color` | Colour | Farbe |
+| `nk_picture` | Picture | Bild |
+| `nk_picture_app` | The app's own icon | Das eigene Symbol der App |
+| `nk_picture_app_use` | Use the app's icon | Symbol der App verwenden |
+| `nk_picture_choose` | Choose a picture | Bild wählen |
+| `nk_seconds` | Seconds | Sekunden |
+| `nk_back` | Go back after (seconds, 0 = stay) | Zurück nach (Sekunden, 0 = bleiben) |
+| `nk_target` | Where | Wo |
+| `nk_dev_displaypad` | DisplayPad | DisplayPad |
+| `nk_page` | Page | Seite |
+| `nk_page_current` | The page on the pad | Die Seite auf dem Pad |
+| `nk_key` | Key | Taste |
+| `nk_dnd` | Stay quiet while Do not disturb is on | Bei "Nicht stören" still bleiben |
+| `nk_test` | Test | Testen |
+| `nk_page_missing` | The page of this rule is gone. The rule is kept; choose another page. | Die Seite dieser Regel gibt es nicht mehr. Die Regel bleibt erhalten; wähle eine andere Seite. |
+| `nk_pad_missing` | The pad of this rule is gone. The rule is kept; choose another pad. | Das Pad dieser Regel gibt es nicht mehr. Die Regel bleibt erhalten; wähle ein anderes Pad. |
+| `nk_watcher_off` | Not listening | Hört nicht zu |
+| `nk_watcher_no_rules` | Listens as soon as a rule is on | Hört zu, sobald eine Regel an ist |
+| `nk_watcher_connecting` | Connecting to the notification bus ... | Verbindet sich mit dem Benachrichtigungsbus ... |
+| `nk_watcher_watching` | Listening for notifications | Hört auf Benachrichtigungen |
+| `nk_watcher_refused` | The desktop refused to share notifications | Der Desktop gibt Benachrichtigungen nicht frei |
+| `nk_watcher_unavailable` | No notification bus found, trying again | Kein Benachrichtigungsbus gefunden, versucht es erneut |
+| `nk_watcher_unsupported` | Not available on this system | Auf diesem System nicht verfügbar |
+| `nk_err_bad_rule` | A rule has a value that is not allowed. | Eine Regel hat einen nicht erlaubten Wert. |
+| `nk_err_bad_target` | The target of a rule is not valid. | Das Ziel einer Regel ist ungültig. |
+| `nk_err_bad_color` | A colour must look like #ff8800. | Eine Farbe muss so aussehen: #ff8800. |
+| `nk_err_bad_effect` | Unknown effect. | Unbekannter Effekt. |
+| `nk_err_too_many` | At most 20 rules. | Höchstens 20 Regeln. |
+| `feat_downloads` | Downloads | Downloads |
+| `feat_downloads_desc` | Icon packs and ready pads from the basecamp-plugins repository. | Symbolpakete und fertige Pads aus dem Repository basecamp-plugins. |
+| `dl_rail` | Downloads | Downloads |
+| `dl_title` | Downloads | Downloads |
+| `dl_icons` | Icon packs | Symbolpakete |
+| `dl_pads` | Ready pads | Fertige Pads |
+| `dl_install` | Install | Installieren |
+| `dl_installed` | Installed | Installiert |
+| `dl_update` | Update | Aktualisieren |
+| `dl_add_pad` | Add as a new pad | Als neues Pad hinzufügen |
+| `dl_with_commands` | with its commands | mit seinen Befehlen |
+| `dl_commands_warn` | {n} keys of this pad run commands on this PC. Leave this off unless you trust the pack. | {n} Tasten dieses Pads führen Befehle auf diesem PC aus. Lass das aus, wenn du dem Paket nicht vertraust. |
+| `dl_remove` | Remove | Entfernen |
+| `dl_reload` | Reload | Neu laden |
+| `dl_reload_list` | Reload the list | Liste neu laden |
+| `dl_source` | Everything here comes from the basecamp-plugins repository and is checked against its checksum before it is used. | Alles hier stammt aus dem Repository basecamp-plugins und wird vor der Verwendung gegen seine Prüfsumme geprüft. |
+| `dl_empty` | Nothing to download yet. | Noch nichts zum Herunterladen. |
+| `dl_size_kb` | {n} kB | {n} kB |
+| `dl_size_mb` | {n} MB | {n} MB |
+| `dl_by` | by {name} | von {name} |
+| `dl_count_icons` | {n} pictures | {n} Bilder |
+| `dl_grid` | {rows} x {cols} keys | {rows} x {cols} Tasten |
+| `dl_too_new` | This pack needs version {ver} or newer. | Dieses Paket braucht Version {ver} oder neuer. |
+| `dl_added_pad` | Pad "{name}" added. | Pad "{name}" hinzugefügt. |
+| `dl_added_icons` | Icon pack "{name}" installed ({n} pictures). | Symbolpaket "{name}" installiert ({n} Bilder). |
+| `dl_open_pad` | Open the pad | Pad öffnen |
+| `dl_open_library` | Pick a picture | Bild wählen |
+| `dl_err_network` | The repository cannot be reached. Check your connection. | Das Repository ist nicht erreichbar. Prüfe deine Verbindung. |
+| `dl_err_not_found` | The file is not on the server any more. Reload the list. | Die Datei liegt nicht mehr auf dem Server. Lade die Liste neu. |
+| `dl_err_changed` | The pack changed on the server, reload the list. | Das Paket hat sich auf dem Server geändert, lade die Liste neu. |
+| `dl_err_too_large` | The pack is too large. | Das Paket ist zu groß. |
+| `dl_err_bad_package` | The pack cannot be read. | Das Paket kann nicht gelesen werden. |
+| `dl_err_no_images` | The pack holds no usable pictures. | Das Paket enthält keine brauchbaren Bilder. |
+| `dl_err_no_space` | There is not enough free space. | Es ist nicht genug Platz frei. |
+| `dl_err_busy` | Another download is running. | Es läuft schon ein anderer Download. |
+| `dl_err_cancelled` | Cancelled. | Abgebrochen. |
+| `dl_err_unknown_pack` | This pack is not in the list any more. Reload the list. | Dieses Paket steht nicht mehr in der Liste. Lade die Liste neu. |
+| `dl_err_too_new` | This pack needs a newer version of the application. | Dieses Paket braucht eine neuere Version der Anwendung. |
+| `dl_err_failed` | The download failed. | Der Download ist fehlgeschlagen. |
+| `dl_err_bad_index` | The list of packs cannot be read. | Die Paketliste kann nicht gelesen werden. |
+| `dl_err_off` | Switch on Downloads under Features first. | Schalte zuerst Downloads unter Funktionen ein. |
+| `feat_discord` | Discord | Discord |
+| `feat_discord_desc` | Keys that mute, deafen, push to talk and join voice channels in the Discord app on this PC. | Tasten, die im Discord-Programm auf diesem PC stummschalten, den Ton abschalten, Push-to-Talk bieten und Sprachkanälen beitreten. |
+| `action_type_discord` | Discord | Discord |
+| `action_type_discord_hint` | Mutes, deafens, talks while the key is held, or joins and leaves a voice channel in the Discord app on this PC. Set it up once under Settings, Discord. | Schaltet in der Discord-App auf diesem PC das Mikrofon oder den Ton ab, spricht solange die Taste gehalten wird oder tritt einem Sprachkanal bei und verlässt ihn. Einmal einrichten unter Einstellungen, Discord. |
+| `dc_title` | Discord | Discord |
+| `dc_help` | Alpenglow controls the Discord app on this PC through its local interface. Discord only allows this for an application you registered yourself; the steps are above. | Alpenglow steuert die Discord-App auf diesem PC über deren lokale Schnittstelle. Discord erlaubt das nur für eine Anwendung, die du selbst registriert hast; die Schritte stehen oben. |
+| `dc_guide_title` | Set up Discord | Discord einrichten |
+| `dc_copied` | Copied | Kopiert |
+| `dc_guide_1` | Open {url}, sign in with your Discord account and choose New Application. Any name will do, and the app does not need verifying. | Öffne {url}, melde dich mit deinem Discord-Konto an und wähle oben rechts Erstellen (New Application). Der Name ist beliebig, die App-Verifizierung brauchst du nicht. |
+| `dc_guide_2` | Under OAuth2, copy the Client ID, press Reset Secret and copy the Client Secret. Under Redirects add {redirect} and save the changes. | Kopiere unter OAuth2 die Client-ID, wähle Geheimen Schlüssel zurücksetzen (Reset Secret) und kopiere den Schlüssel. Füge unter Weiterleitungen {redirect} hinzu und klicke unten auf Änderungen speichern. |
+| `dc_guide_3` | Paste both here and press Authorise. Discord asks once whether Alpenglow may control your voice settings; allow it. | Füge beide hier ein und wähle Autorisieren. Discord fragt einmal, ob Alpenglow deine Spracheinstellungen steuern darf; erlaube es. |
+| `dc_guide_4` | Discord lets only the owner of an application (and its testers) use these controls, which is why each person registers their own. The secret and the authorisation stay on this PC. | Discord erlaubt diese Steuerung nur dem Besitzer einer Anwendung (und ihren Testern); deshalb registriert jeder seine eigene. Das Secret und die Autorisierung bleiben auf diesem PC. |
+| `dc_client_id` | Client ID | Client ID |
+| `dc_secret` | Client secret | Client Secret |
+| `dc_secret_help` | Only kept on this PC and never shown again. | Bleibt nur auf diesem PC und wird nie wieder angezeigt. |
+| `dc_save` | Save | Speichern |
+| `dc_authorize` | Authorise | Autorisieren |
+| `dc_authorize_again` | Authorise again | Erneut autorisieren |
+| `dc_logout` | Forget the authorisation | Autorisierung vergessen |
+| `dc_user` | Authorised as {user} | Autorisiert als {user} |
+| `dc_state_off` | Discord is switched off (Settings, Features). | Discord ist ausgeschaltet (Einstellungen, Funktionen). |
+| `dc_state_no_app` | Enter the Client ID and the Client Secret of your application. | Trage die Client ID und das Client Secret deiner Anwendung ein. |
+| `dc_state_searching` | Waiting for the Discord app on this PC. | Warte auf die Discord-App auf diesem PC. |
+| `dc_state_needs_auth` | Discord has not been authorised yet. Press Authorise. | Discord ist noch nicht autorisiert. Wähle Autorisieren. |
+| `dc_state_authorizing` | Waiting for your permission in Discord. | Warte auf deine Erlaubnis in Discord. |
+| `dc_state_ready` | Connected to Discord. | Mit Discord verbunden. |
+| `dc_state_error` | Discord does not know this Client ID. | Discord kennt diese Client ID nicht. |
+| `dc_op_mute` | Mute the microphone | Mikrofon stummschalten |
+| `dc_op_deafen` | Deafen | Ton abschalten |
+| `dc_op_ptt` | Push to talk | Push to Talk |
+| `dc_op_ptt_end` | End of push to talk | Ende von Push to Talk |
+| `dc_op_join` | Join a voice channel | Sprachkanal beitreten |
+| `dc_op_leave` | Leave the voice channel | Sprachkanal verlassen |
+| `dc_channel` | Voice channel | Sprachkanal |
+| `dc_not_connected` | Discord is not connected: the channels cannot be listed. | Discord ist nicht verbunden: die Kanäle können nicht aufgelistet werden. |
+| `dc_bad_client_id` | That is not an application ID: it is a number of 17 to 20 digits. | Das ist keine Anwendungs-ID: sie besteht aus 17 bis 20 Ziffern. |
+| `dc_bad_secret` | That does not look like a client secret. | Das sieht nicht nach einem Client Secret aus. |
+| `dc_auth_no_redirect` | Your Discord application has no redirect yet: add http://localhost under OAuth2 > Redirects, save, then press Authorise. | In deiner Discord-Anwendung fehlt noch der Redirect: trage unter OAuth2 > Weiterleitungen http://localhost ein, speichere und wähle dann Autorisieren. |
+| `dc_auth_oauth` | Discord refused the authorisation (OAuth2 error). Check the application's OAuth2 settings, then press Authorise. | Discord hat die Autorisierung abgelehnt (OAuth2-Fehler). Prüfe die OAuth2-Einstellungen der Anwendung und wähle dann Autorisieren. |
+| `dc_auth_needs_auth` | Discord did not accept the Client Secret. Copy it again (Reset Secret), save, then press Authorise. | Discord hat das Client Secret nicht angenommen. Kopiere es neu (Reset Secret), speichere und wähle dann Autorisieren. |
+| `dc_auth_network` | discord.com could not be reached. Check the connection, then press Authorise. | discord.com war nicht erreichbar. Prüfe die Verbindung und wähle dann Autorisieren. |
+| `dc_auth_timeout` | There was no answer in Discord in time. Press Authorise to ask again. | In Discord kam nicht rechtzeitig eine Antwort. Wähle Autorisieren, um erneut zu fragen. |
+| `dc_denied` | You did not allow it in Discord. Press Authorise to ask again. | Du hast es in Discord nicht erlaubt. Wähle Autorisieren, um erneut zu fragen. |
+| `dc_ptt_hint` | Hold the key on the pad to talk. On a phone it does nothing. | Halte die Taste am Pad gedrückt, um zu sprechen. Am Handy tut sie nichts. |
+| `status_kind_discord_mute` | Discord microphone | Discord-Mikrofon |
+| `status_kind_discord_deaf` | Discord sound | Discord-Ton |
+| `pin_title` | Pinned | Angeheftet |
+| `pin_show_on_home` | Show on the home page | Auf der Startseite zeigen |
+| `pin_unpin` | Remove from the home page | Von der Startseite entfernen |
+| `pin_show_on_pad` | Show on the pad | Auf dem Pad zeigen |
+| `pin_dp_absent` | The DisplayPad is not connected. | Das DisplayPad ist nicht verbunden. |
+| `pin_move_up` | Move up | Nach oben |
+| `pin_move_down` | Move down | Nach unten |
+| `pin_drag` | Drag to change the order (or Alt and the arrow keys) | Ziehen, um die Reihenfolge zu ändern (oder Alt und die Pfeiltasten) |
+| `pin_too_many` | At most 12 cards fit on the home page. | Auf die Startseite passen höchstens 12 Karten. |
+| `pin_empty_hint` | Pin a DisplayPad page or a virtual pad to show it here. | Hefte eine DisplayPad-Seite oder ein virtuelles Pad an, um sie hier zu zeigen. |
+| `home_type_vpads_short` | Virtual pad | Virtuelles Pad |
+| `action_type_window` | Window | Fenster |
+| `action_type_window_hint` | Acts on the window that is in front. | Wirkt auf das Fenster im Vordergrund. |
+| `feat_window_keys` | Window keys | Fenstertasten |
+| `feat_window_keys_desc` | Keys that move, maximise, snap, minimise or close the window in front, and take a screenshot of a region. They use KWin, GNOME's shortcuts or Windows. | Tasten, die das Fenster im Vordergrund verschieben, maximieren, andocken, minimieren oder schließen, und ein Bildschirmfoto eines Bereichs machen. Sie nutzen KWin, die Tastenkürzel von GNOME oder Windows. |
+| `macro_step_window` | Window | Fenster |
+| `wk_op_next_monitor` | To the next monitor | Auf den nächsten Bildschirm |
+| `wk_op_maximize` | Maximise / restore | Maximieren / wiederherstellen |
+| `wk_op_minimize` | Minimise | Minimieren |
+| `wk_op_close` | Close | Schließen |
+| `wk_op_snap_left` | Snap left | Links andocken |
+| `wk_op_snap_right` | Snap right | Rechts andocken |
+| `wk_op_screenshot` | Screenshot of a region | Bildschirmfoto eines Bereichs |
+| `wk_why_no_dbus` | No session bus. | Kein Sitzungsbus. |
+| `wk_why_kwin_failed` | KWin did not run the script. | KWin hat das Skript nicht ausgeführt. |
+| `wk_why_no_shortcut` | GNOME has no shortcut for this. Set one in GNOME's keyboard settings. | GNOME hat dafür kein Tastenkürzel. Lege eins in den Tastatureinstellungen von GNOME fest. |
+| `wk_why_no_input_tool` | Needs ydotool on Wayland. | Braucht ydotool unter Wayland. |
+| `wk_why_desktop_unsupported` | Not possible on this desktop. | Auf diesem Desktop nicht möglich. |
+| `wk_why_no_portal` | Needs the desktop portal (xdg-desktop-portal). | Braucht das Desktop-Portal (xdg-desktop-portal). |
+| `wk_why_portal_failed` | The desktop portal refused. | Das Desktop-Portal hat abgelehnt. |
+| `wk_why_no_window` | No window in front. | Kein Fenster im Vordergrund. |
+| `wk_why_win32_failed` | Windows refused. | Windows hat abgelehnt. |
+| `feat_pad_mirror` | Window on the DisplayPad | Fenster auf dem DisplayPad |
+| `feat_pad_mirror_desc` | Shows one window or a screen region across the DisplayPad's keys, up to 10 times a second. Uses the desktop portal and GStreamer (Windows: GDI). | Zeigt ein Fenster oder einen Bildschirmbereich über die Tasten des DisplayPad, bis zu 10-mal pro Sekunde. Nutzt das Desktop-Portal und GStreamer (Windows: GDI). |
+| `mir_title` | Window on the pad | Fenster auf dem Pad |
+| `mir_help` | Only the 12 key windows are visible; what lies between them is hidden by the frame. The keys keep their actions. | Nur die 12 Tastenfenster sind sichtbar; was dazwischen liegt, verdeckt der Rahmen. Die Tasten behalten ihre Aktionen. |
+| `mir_window` | Show a window | Ein Fenster zeigen |
+| `mir_region` | Show a screen region | Einen Bildschirmbereich zeigen |
+| `mir_restart` | Start again | Wieder starten |
+| `mir_stop` | Stop | Beenden |
+| `mir_use_region` | Use this region | Diesen Bereich nehmen |
+| `mir_keep_aspect` | Keep the pad's shape (10:3) | Form des Pads behalten (10:3) |
+| `mir_fps` | Frames per second | Bilder pro Sekunde |
+| `mir_monitor` | Monitor | Bildschirm |
+| `mir_pick_window` | Window | Fenster |
+| `mir_running` | Showing on the pad | Wird auf dem Pad gezeigt |
+| `mir_stopped` | Not running | Läuft nicht |
+| `mir_reason_source_gone` | The window was closed. | Das Fenster wurde geschlossen. |
+| `mir_reason_closed` | The desktop ended the screen sharing. | Der Desktop hat die Bildschirmfreigabe beendet. |
+| `mir_reason_pad_gone` | The DisplayPad was unplugged. | Das DisplayPad wurde abgesteckt. |
+| `mir_reason_cancelled` | Cancelled. | Abgebrochen. |
+| `mir_reason_off` | Switched off in the features. | In den Funktionen ausgeschaltet. |
+| `mir_reason_quit` | The application was closed. | Die Anwendung wurde beendet. |
+| `mir_why_no_portal` | The desktop portal is missing. Install xdg-desktop-portal and the one of your desktop (for KDE xdg-desktop-portal-kde, for GNOME xdg-desktop-portal-gnome). | Das Desktop-Portal fehlt. Installiere xdg-desktop-portal und das deines Desktops (für KDE xdg-desktop-portal-kde, für GNOME xdg-desktop-portal-gnome). |
+| `mir_why_no_gstreamer` | GStreamer parts are missing: | Es fehlen Teile von GStreamer: |
+| `mir_why_no_pad` | No DisplayPad connected. | Kein DisplayPad angeschlossen. |
+| `mir_install_fedora` | Fedora / Nobara | Fedora / Nobara |
+| `mir_install_debian` | Debian / Ubuntu / Mint | Debian / Ubuntu / Mint |
+| `mir_install_arch` | Arch / CachyOS | Arch / CachyOS |
+| `mir_install_opensuse` | openSUSE | openSUSE |
+| `dl_again_title` | Add this pad again? | Dieses Pad noch einmal hinzufügen? |
+| `dl_again` | "{name}" was added before. Adding it again makes one more pad. | "{name}" wurde schon hinzugefügt. Noch einmal hinzufügen ergibt ein weiteres Pad. |
+| `kd_open` | Design a picture | Bild gestalten |
+| `kd_edit` | Edit design | Gestaltung bearbeiten |
+| `kd_title` | Key designer | Tasten-Designer |
+| `kd_tab_symbol` | Symbol | Symbol |
+| `kd_tab_emoji` | Emoji | Emoji |
+| `kd_tab_ideas` | Ideas | Ideen |
+| `kd_search` | Search symbols | Symbole suchen |
+| `kd_more` | More | Mehr |
+| `kd_none_found` | No symbol found. | Kein Symbol gefunden. |
+| `kd_no_icons` | The symbols are missing in this installation. Update Alpenglow to get them. | Die Symbole fehlen in dieser Installation. Aktualisiere Alpenglow, um sie zu bekommen. |
+| `kd_emoji_hint` | Type or paste one emoji | Ein Emoji eingeben oder einfügen |
+| `kd_bg` | Background | Hintergrund |
+| `kd_bg_plain` | One colour | Eine Farbe |
+| `kd_bg_gradient` | Gradient | Verlauf |
+| `kd_angle` | Angle | Winkel |
+| `kd_symbol_colour` | Symbol colour | Symbolfarbe |
+| `kd_symbol_size` | Symbol size | Symbolgröße |
+| `kd_text` | Text | Text |
+| `kd_text_colour` | Text colour | Textfarbe |
+| `kd_text_size` | Text size | Textgröße |
+| `kd_pos_top` | Top | Oben |
+| `kd_pos_bottom` | Bottom | Unten |
+| `kd_pos_none` | No text | Kein Text |
+| `kd_shape` | Shape | Form |
+| `kd_shape_square` | Square | Eckig |
+| `kd_shape_rounded` | Rounded | Abgerundet |
+| `kd_save` | Save picture | Bild speichern |
+| `kd_saved` | Saved in Your pictures. | In "Eigene Bilder" gespeichert. |
+| `kd_idea_mute` | Mute | Stumm |
+| `kd_idea_mic` | Microphone | Mikrofon |
+| `kd_idea_obs_scene` | OBS scene | OBS-Szene |
+| `kd_idea_play` | Play | Abspielen |
+| `kd_idea_next` | Next | Weiter |
+| `kd_idea_volume` | Volume | Lautstärke |
+| `kd_err_bad_colour` | Not a colour. | Keine Farbe. |
+| `kd_err_bad_icon` | That symbol does not exist. | Dieses Symbol gibt es nicht. |
+| `kd_err_no_emoji` | This system has no colour emoji font Pillow can draw. | Dieses System hat keine Farb-Emoji-Schrift, die Pillow zeichnen kann. |
+| `kd_err_bad_text` | The text cannot be used. Check its length (24 characters at most), size and position. | Der Text kann nicht verwendet werden. Prüfe Länge (höchstens 24 Zeichen), Größe und Position. |
+| `kd_err_bad_scale` | The symbol size must be between 30 and 100. | Die Symbolgröße muss zwischen 30 und 100 liegen. |
+| `kd_err_bad_shape` | That shape does not exist. | Diese Form gibt es nicht. |
+| `kd_err_bad_spec` | This design cannot be read. | Diese Gestaltung kann nicht gelesen werden. |
+| `kd_err_no_icons` | The symbols are missing in this installation. | Die Symbole fehlen in dieser Installation. |
+| `kd_err_not_found` | The picture was not found. | Das Bild wurde nicht gefunden. |
+| `kd_err_not_allowed` | Only pictures of your library have a design. | Nur Bilder deiner Bibliothek haben eine Gestaltung. |
+| `dp_tg_basic` | Basics | Grundlagen |
+| `dp_tg_media` | Media and sound | Medien und Ton |
+| `dp_tg_display` | Display | Anzeige |
+| `dp_tg_control` | Control | Steuerung |
+| `dp_tg_services` | Services | Dienste |
+| `dp_tg_other` | More | Weitere |
+| `ui_name_missing` | Please enter a name. | Bitte gib einen Namen ein. |
+| `vp_pad_default` | Pad {n} | Pad {n} |
+| `pf_reload` | Reload list | Liste neu laden |
+| `pf_missing` | {name} (not found) | {name} (nicht gefunden) |
+| `pf_loading` | Asking the plugin... | Frage das Plugin ... |
+| `pf_none` | Nothing to pick yet | Noch nichts zur Auswahl |
+| `feat_profile_focus` | Profiles follow the focused window | Profile folgen dem Fenster mit Fokus |
+| `feat_profile_focus_desc` | A profile can switch while its program's window has the focus, not only while the program runs. Needs KDE Plasma, an X11 desktop or Windows. | Ein Profil kann wechseln, solange das Fenster seines Programms den Fokus hat, nicht nur solange das Programm läuft. Braucht KDE Plasma, einen X11-Desktop oder Windows. |
+| `feat_unavailable_why` | Not available on this desktop: {why} | Auf diesem Desktop nicht verfügbar: {why} |
+| `focus_why_gnome_wayland` | GNOME on Wayland gives programs no way to see the focused window. | GNOME unter Wayland lässt Programme das Fenster mit Fokus nicht sehen. |
+| `focus_why_wayland_other` | This Wayland desktop gives programs no way to see the focused window. | Dieser Wayland-Desktop lässt Programme das Fenster mit Fokus nicht sehen. |
+| `focus_why_no_dbus` | The session bus cannot be reached. | Der Sitzungsbus ist nicht erreichbar. |
+| `focus_why_no_display` | No local X11 display was found. | Keine lokale X11-Anzeige gefunden. |
+| `focus_why_no_session` | No desktop session was found. | Keine Desktop-Sitzung gefunden. |
+| `prof_mode_label` | Switch to this profile | Zu diesem Profil wechseln |
+| `prof_mode_run` | while the program runs | solange das Programm läuft |
+| `prof_mode_focus` | while its window has the focus | solange sein Fenster den Fokus hat |
+| `prof_mode_off` | Following the focused window is switched off. | Dem Fenster mit Fokus zu folgen ist ausgeschaltet. |
+| `prof_err_bad_mode` | This is not a mode of a program rule | Das ist kein Modus einer Programmregel |
+| `focus_why_failed` | The focused window could not be followed just now. The app tries again. | Dem Fenster mit Fokus konnte eben nicht gefolgt werden. Die App versucht es erneut. |
+| `feat_steam` | Steam | Steam |
+| `feat_steam_desc` | Launch keys with game covers, a key that shows the game you play, and a profile for each game. It reads Steam's files on this PC; nothing goes online. | Starttasten mit Spiele-Covern, eine Taste, die das gerade gespielte Spiel zeigt, und ein Profil für jedes Spiel. Gelesen werden nur die Steam-Dateien auf diesem PC, es geht nichts ins Internet. |
+| `action_type_steam` | Steam | Steam |
+| `action_type_steam_hint` | Starts an installed Steam game, or shows the game that is running now with its cover and play time. | Startet ein installiertes Steam-Spiel oder zeigt das gerade laufende Spiel mit Cover und Spielzeit. |
+| `steam_none` | No game | Kein Spiel |
+| `steam_op` | What the key does | Was die Taste tut |
+| `steam_op_launch` | Start a game | Ein Spiel starten |
+| `steam_op_now` | Now playing | Läuft gerade |
+| `steam_game` | Game | Spiel |
+| `steam_game_pick` | Choose a game | Spiel wählen |
+| `steam_use_cover` | Use the cover | Cover verwenden |
+| `steam_cover_failed` | Steam has no cover for this game. | Steam hat kein Cover für dieses Spiel. |
+| `steam_none_found` | No Steam games found: no game is installed yet. | Keine Steam-Spiele gefunden: Es ist noch kein Spiel installiert. |
+| `steam_not_installed` | Steam was not found on this PC. | Steam wurde auf diesem PC nicht gefunden. |
+| `steam_game_missing` | Not installed any more: {name} | Nicht mehr installiert: {name} |
+| `steam_help_launch` | Pressing the key starts the game in Steam. A key without a picture gets the cover when you apply it. | Ein Tastendruck startet das Spiel in Steam. Eine Taste ohne Bild bekommt beim Übernehmen das Cover. |
+| `steam_help_now` | The key shows the game that is running with its cover and how long it has been running. Pressing it does nothing. | Die Taste zeigt das laufende Spiel mit Cover und Spielzeit. Ein Druck darauf tut nichts. |
+| `prof_steam_game` | Steam game... | Steam-Spiel... |
+| `prof_steam_title` | Choose a Steam game | Steam-Spiel wählen |
+| `prof_steam_help` | The profile switches while this game runs. | Das Profil wechselt, solange dieses Spiel läuft. |
+| `prof_steam_filter` | Search games | Spiele suchen |
+| `prof_steam_game_n` | Steam game {id} | Steam-Spiel {id} |
+| `prof_steam_rule` | Steam game: {name} | Steam-Spiel: {name} |

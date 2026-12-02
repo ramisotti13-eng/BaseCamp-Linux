@@ -232,6 +232,9 @@ class PadWindows:
         # The screens as restore() read them, before webview.start: after it
         # webview.screens would be asked off the toolkit's thread.
         self._screen_list = None
+        #: True with Qt's pywebview: it adds the primary screen's origin to the
+        #: x and y of a new window, the saved place is in desktop coordinates.
+        self.qt_origin = False
         self._app_quit = False
         self._sys_quit = False
         self._stopped = False
@@ -320,7 +323,7 @@ class PadWindows:
                 return []
         with self._lock:
             placed = any(e.get("x") is not None for e in self._state.values())
-        if placed and self._screen_list is None:
+        if (placed or self.qt_origin) and self._screen_list is None:
             self._screen_list = self._screens()
         pads = self._pads()
         if pads is None:
@@ -394,6 +397,13 @@ class PadWindows:
     def _url(self, pad_id):
         return os.path.join(self._static, PAGE) + "#" + pad_id
 
+    def read_screens(self):
+        """The screens as (x, y, w, h), read once (on the toolkit's thread,
+        before webview.start) and kept for restore() and later opens."""
+        if self._screen_list is None:
+            self._screen_list = self._screens()
+        return self._screen_list
+
     def _screens(self):
         try:
             screens = getattr(self._webview, "screens", None)
@@ -425,7 +435,10 @@ class PadWindows:
                       focus=False, min_size=MIN_SIZE, on_top=on_top,
                       background_color=self._background, width=w, height=h)
         if x is not None:
-            kwargs["x"], kwargs["y"] = x, y
+            ox, oy = 0, 0
+            if self.qt_origin and self._screen_list:
+                ox, oy = self._screen_list[0][0], self._screen_list[0][1]
+            kwargs["x"], kwargs["y"] = x - ox, y - oy
         try:
             window = self._webview.create_window(name, **kwargs)
         except TypeError as e:

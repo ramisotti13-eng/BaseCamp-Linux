@@ -1208,6 +1208,17 @@ def stream_loop(inbox):
             pass
 
 
+def application_gone(inbox, parent, getppid=os.getppid):
+    """Has the application that started us gone away? Its end of our stdin
+    closed (the pipe it writes LED frames into: it only closes it after we
+    ended), or our parent changed (we were handed to init). A frozen build
+    sits behind its bootloader, which outlives the application, so the pipe
+    is the one that tells there."""
+    if inbox is not None and inbox.closed and not inbox.pending():
+        return True
+    return parent is not None and parent > 1 and getppid() != parent
+
+
 def controller_loop(style=STYLE_ANALOG, inbox=None):
     """Main loop: CPU display + time sync + numpad button monitoring.
 
@@ -1324,8 +1335,17 @@ def controller_loop(style=STYLE_ANALOG, inbox=None):
                     pass
             threading.Thread(target=_send, daemon=True).start()
 
+        # Who started us. Monitor Mode ends when the application stops it, but an
+        # application that died (killed, crashed) stops nothing: this loop ran on,
+        # held the keyboard, and the next start could not read it ("Failed to
+        # claim interface") until the next login.
+        _parent = os.getppid()
         while True:
             now = time.monotonic()
+
+            if application_gone(inbox, _parent):
+                print("the application is gone, Monitor Mode ends", file=sys.stderr, flush=True)
+                break
 
             # A jump means the machine was suspended, which reset the port.
             _asleep_now = _boot_clock() - now

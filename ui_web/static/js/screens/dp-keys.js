@@ -7,10 +7,13 @@ import { frame, statusBar } from "./dp-common.js";
 import { PAD_DRAWING, drawingRects, photoRects } from "../hotspots.js";
 import { pickFromLibrary } from "../library-picker.js";
 import { openImageEditor } from "../image-editor.js";
+import { openKeyDesigner, designPicture } from "../key-designer.js";
 import { TEXT_FONTS_FALLBACK, textLayer, textButton } from "../key-text.js";
 import { takeEditRequest } from "../hold.js";
-import { FALLBACK_TYPES, parseTypes, typeLabel, actionForm } from "../key-action-form.js";
+import { setRing } from "../sound-ring.js";
+import { FALLBACK_TYPES, parseTypes, typeLabel, actionForm, steamCoverPath } from "../key-action-form.js";
 import { copyKey, clip, onClip, pasteAction } from "../key-clipboard.js";
+import { menuKeys, showFlash } from "../pad-grid.js";
 
 const NUM_KEYS = 12;
 const MAIN_PAGE = 0;
@@ -20,12 +23,14 @@ let scope = null;
 export async function mount(el) {
   scope = makeScope();
   const fr = frame(el, "keys", true);
+  const rings = new Map();          // key -> fraction: the rings on the keys of the pad's page
   const S = {
     pages: [], current: 0, view: 0, keys: new Map(),   // page id -> [{idx, image, action}]
     types: FALLBACK_TYPES, sel: null, draft: null, dirty: false,
     ready: false,                                      // the pages, keys and action types are loaded
     imgs: new Map(),                                   // "page:idx" -> {path, url}
     present: null, padPhoto: null,
+    menu: new Map(),                                   // page id -> the open pop-up menu (displaypad.keys), while one is open
     fs: new Map(),                                     // page id -> {kind: "gif"|"picture", path} (the page's fullscreen)
     panel: new Map(),                                  // page id -> {w, h, keys: [[l, t, w, h]]} of the panel picture
     fsUrl: new Map(),                                  // fullscreen path -> data URL of its (first) frame
@@ -51,13 +56,17 @@ export async function mount(el) {
     S.keys.set(page, keys);
     if (r.ok && r.fullscreen && typeof r.fullscreen === "object") { S.fs.set(page, r.fullscreen); if (r.panel) S.panel.set(page, r.panel); }
     else { S.fs.delete(page); S.panel.delete(page); }
+    if (r.ok && r.menu) S.menu.set(page, r.menu); else S.menu.delete(page);
   }
+
+  // A refused command's own message when it has one (dp_error_<code>), else the core's text.
+  const errText = (r) => { const k = r && r.code ? "dp_error_" + r.code : ""; return k && t(k) !== k ? t(k) : r.error; };
 
   async function loadPages() {
     const r = await bc.call("displaypad.list_pages");
     if (!scope.alive) return;
     if (!r.ok) { toast(t("ui_error", { err: r.error }), "err"); return; }
-    S.pages = (r.pages || []).map((p) => ({ id: p.id, name: p.name }));
+    S.pages = (r.pages || []).map((p) => ({ id: p.id, name: p.name, home: p.home === true }));
     S.current = r.current;
     if (!S.pages.some((p) => p.id === S.view)) S.view = S.pages.some((p) => p.id === S.current) ? S.current : (S.pages[0] || {}).id;
     await Promise.all(S.pages.map((p) => loadKeys(p.id)));
@@ -66,17 +75,17 @@ export async function mount(el) {
 
   const keyOf = (idx, page = S.view) => ((S.keys.get(page) || [])[idx]) || { idx, image: null, action: { type: "none", action: "" } };
   const assigned = (k) => !!(k.action && k.action.type && k.action.type !== "none");
-  // A key's second state (a toggle key) as set_action takes it: {type, action, image?}, or false for none.
-  const toggleOf = (a) => {
+  // A key's states as set_action takes them: the list of states, or false for none. The 4.1.2 toggle
+  // {type, action, image?} reads as two states.
+  const statesOf = (a) => {
+    if (a && Array.isArray(a.states) && a.states.length >= 2) return a.states;
     const g = a && a.toggle;
     if (!g || typeof g !== "object" || typeof g.type !== "string") return false;
-    const out = { type: g.type, action: g.action || "" };
-    if (typeof g.image === "string" && g.image) out.image = g.image;
-    return out;
+    return [{}, g];
   };
 
   // pictures: fetched when the path changes (or forced by a key_frame event). The grid shows what the pad shows
-  // (`shown`: a toggle key's second picture while it is in that state); own: the key's own picture (the inspector).
+  // (`shown`: the picture of the state a key with states is in); own: the key's own picture (the inspector).
   async function ensureImg(page, idx, force, size = 128, own = false) {
     const k = keyOf(idx, page);
     const id = page + ":" + idx + (own ? ":own" : "");
@@ -108,22 +117,39 @@ export async function mount(el) {
       if (first) ensureImg(p.id, first.idx, false, 64).then((url) => {
         if (url && tile.isConnected) { clear(tile); tile.append(h("img", { src: url, alt: "" })); }
       });
-      rows.append(h("div", { class: "row" + (p.id === S.view ? " on" : "") },
+      rows.append(h("div", { class: "row many" + (p.id === S.view ? " on" : "") },   // the buttons under the name: over it they hid the key count
         h("button", { class: "pick", type: "button", "data-f": "pick" + p.id, "aria-pressed": p.id === S.view ? "true" : "false",
           onclick: () => selectPage(p.id) },
           tile,
           h("div", { class: "txt" },
             h("div", { class: "nm h" }, p.name),
-            h("div", { class: "sub" }, onPad ? h("span", { class: "badge", style: "margin:0 6px 0 0" }, t("dp_on_pad")) : null,
-              given(p.id) ? h("span", { class: "badge", style: "margin:0 6px 0 0" }, "Companion") : null,
-              t("dp_page_summary", { keys: NUM_KEYS, n })))),
+            (onPad || given(p.id)) ? h("div", { class: "sub", style: "margin:2px 0" },
+              onPad ? h("span", { class: "badge", style: "margin:0 6px 0 0" }, t("dp_on_pad")) : null,
+              given(p.id) ? h("span", { class: "badge", style: "margin:0 6px 0 0" }, "Companion") : null) : null,
+            h("div", { class: "sub" }, t("dp_page_summary", { keys: NUM_KEYS, n })))),
         h("div", { class: "acts" },
+          pinBtn(p),
           iconBtn("play", t("dp_switch_to_page", { name: p.name }), () => switchTo(p.id), onPad),
           iconBtn("pencil", t("dp_rename_page_btn") + ": " + p.name, () => renamePage(p), false),
           iconBtn("trash", t("dp_delete_page_btn") + ": " + p.name, () => deletePage(p), p.id === MAIN_PAGE))));
     }
     col.append(rows);
     if (keepFocus) { const f = col.querySelector(`[data-f="${keepFocus}"]`); if (f) f.focus(); }
+  }
+
+  // "Show on the home page": the page as a live card there (core/home_pins.py).
+  function pinBtn(p) {
+    const b = iconBtn("house", t("pin_show_on_home") + ": " + p.name, () => togglePin(p), false);
+    b.setAttribute("aria-pressed", p.home ? "true" : "false");
+    b.classList.toggle("on", p.home);
+    return b;
+  }
+
+  async function togglePin(p) {
+    const r = await bc.call("displaypad.set_home", { page: p.id, on: !p.home });
+    if (!r.ok) return toast(r.code === "too_many_pins" ? t("pin_too_many") : t("ui_error", { err: r.error }), "err");
+    p.home = !p.home;
+    renderPages();
   }
 
   function iconBtn(name, label, fn, disabled) {
@@ -135,6 +161,12 @@ export async function mount(el) {
     S.view = id; S.sel = null; S.draft = null; S.dirty = false;
     await loadKeys(id);
     renderAll();
+    // The page chosen in the editor comes up on the pad as well, as it did before 4.0 (#123); without the page's box,
+    // since this is the editor moving, not someone pressing a key. The play button stays for a page that was left on purpose.
+    if (id !== S.current) {
+      const r = await bc.call("displaypad.switch_page", { page: id, hints: false, origin: "editor" });
+      if (!r.ok && scope.alive) toast(t("ui_error", { err: r.error }), "err");
+    }
   }
 
   async function newPage() {
@@ -242,7 +274,9 @@ export async function mount(el) {
       const [x, y, w, hh] = rects[i];
       const k = keyOf(i), on = assigned(k), sel = S.sel === i;
       const typ = on ? typeLabel(S.types, k.action.type) : t("dp_key_empty");
-      const label = t("dp_key_n", { n: i + 1 }) + ": " + typ + (k.action && k.action.action ? " " + k.action.action : "");
+      const val = k.action && typeof k.action.action === "string" ? k.action.action.trim() : "";
+      // the value only when it is words a person reads: a JSON value (Discord, OpenRGB, a window op) was read out raw
+      const label = t("dp_key_n", { n: i + 1 }) + ": " + typ + (val && !/^[{[]/.test(val) ? " " + val : "");
       const btn = h("button", { type: "button", class: "hs" + (on ? " assigned" : "") + (sel ? " sel" : "") + (photoMode ? " onphoto" : ""),
         "data-idx": i, "aria-label": label, "aria-pressed": sel ? "true" : "false",
         style: `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${hh * 100}%`,
@@ -258,6 +292,21 @@ export async function mount(el) {
       if (fs) btn.classList.add("fsk");
       layer.append(btn);
     }
+    // A pop-up menu is open on this page: the preview shows what the pad shows (the menu key as an X, the items, the rest dark).
+    const mv = S.menu.get(S.view) || null;
+    if (mv) {
+      for (let i = 0; i < NUM_KEYS; i++) {
+        const btn = layer.querySelector(`.hs[data-idx="${i}"]`);
+        const slot = mv.slots && mv.slots[String(i)];
+        if (!btn) continue;
+        btn.classList.remove("assigned");
+        const face = btn.querySelector(".face");
+        for (const old of face.querySelectorAll(".lbl, .lblicon, .keytext")) old.remove();
+        if (i === mv.key) { btn.classList.add("menuclose"); btn.setAttribute("aria-label", t("dp_menu_close")); }
+        else if (!slot) btn.classList.add("dark");
+        else if (slot.text) face.append(h("span", { class: "lbl" }, slot.text));
+      }
+    }
     const box = h("div", { class: "padbox" + (photoMode ? " photo" : "") }, picture, layer);
     padHost.append(box,
       h("div", { class: "padfoot" },
@@ -267,7 +316,16 @@ export async function mount(el) {
           h("span", null, h("i", { style: "background:var(--logo-blue)" }), t("dp_legend_assigned"))),
         given(S.view) ? null : fullscreenBar(fs)),
       h("div", { class: "gridhint" }, t("dp_grid_hint")));
-    if (fs && fs.path) {
+    if (mv) {
+      for (const [k, slot] of Object.entries(mv.slots || {})) {
+        if (!slot.shown) continue;
+        bc.image(slot.shown, 128).then((url) => {
+          const btn = layer.querySelector(`.hs[data-idx="${k}"]`);
+          const im = btn && btn.querySelector("img");
+          if (url && im) { im.src = url; im.hidden = false; btn.classList.add("haspic"); }
+        });
+      }
+    } else if (fs && fs.path) {
       // A fullscreen picture or GIF: each key shows its window of the panel (the first frame of a GIF).
       const pg = S.panel.get(S.view) || { w: 800, h: 240, keys: null };
       fullscreenUrl(fs.path).then((url) => {
@@ -293,6 +351,7 @@ export async function mount(el) {
       }
     }
     if (focusIdx != null) { const b = padHost.querySelector(`.hs[data-idx="${focusIdx}"]`); if (b) b.focus(); }
+    if (S.view === S.current) for (const [i, frac] of rings) setRing(padHost.querySelector(`.hs[data-idx="${i}"] .face`), frac, true);
   }
 
   // ── fullscreen: one picture or GIF over the twelve keys of the page on view ──────
@@ -378,10 +437,13 @@ export async function mount(el) {
     if (p.error) return toast(t(p.error), "err");
     if (S.dirty && !(await confirmDialog({ title: t("dp_discard_title"), message: t("dp_discard_msg"), okLabel: t("dp_discard_btn") }))) return;
     const a = p.action;
+    // an old chain may hold a page step in the middle; the core refuses it, so say so instead of failing quietly
+    if (Array.isArray(a.actions) && a.actions.some((x, n) => x && x.type === "page" && n < a.actions.length - 1)) return toast(t("dp_error_page_not_last"), "err");
     const params = { key: i, page: S.view, type: a.type || "none", action: a.action || "",
       extra: Array.isArray(a.actions) ? a.actions : [], double: a.double || { type: "none", action: "" },
       hold: a.hold || { type: "none", action: "" }, release: a.release || { type: "none", action: "" },
-      repeat: a.repeat || { every: 0 }, toggle: toggleOf(a) };
+      repeat: a.repeat || { every: 0 }, run: a.run || {}, states: statesOf(a) };
+    if (a.type === "popup") params.menu = a.menu || { items: [] };
     if (a.type === "page") {
       const pg = S.pages.find((x) => x.name === a.target || x.id === a.target || x.name === a.action);
       if (!pg) return toast(t("key_clip_page_gone"), "err");
@@ -402,7 +464,7 @@ export async function mount(el) {
     if (!assigned(keyOf(i)) && typeof keyOf(i).image !== "string") return;
     const r = S.view === S.current
       ? await bc.call("displaypad.clear_key", { key: i })
-      : await bc.call("displaypad.set_action", { key: i, page: S.view, type: "none", action: "", double: { type: "none", action: "" }, toggle: false });
+      : await bc.call("displaypad.set_action", { key: i, page: S.view, type: "none", action: "", double: { type: "none", action: "" }, extra: [], run: {}, states: false });
     if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
     if (S.view !== S.current) await bc.call("displaypad.set_image", { idx: i, path: null, page: S.view });
     await loadKeys(S.view);
@@ -417,7 +479,6 @@ export async function mount(el) {
       hint: typeof k.hint === "string" ? k.hint : "",
       text: k.text && typeof k.text === "object" ? k.text : null,   // the text over the picture (saved by its own OK)
       image: undefined,            // undefined = unchanged, string = new file, null = cleared
-      timage: undefined,           // a toggle key's second picture: the same three
     };
   }
 
@@ -462,33 +523,25 @@ export async function mount(el) {
     }
     const i = S.sel, d = S.draft, k = keyOf(i);
     const touch = () => { S.dirty = true; };
-    // A toggle key's second picture (shown while the key is in its second state): a row of its own, there while
-    // "two states" is on. Without one the key keeps its own picture in both states.
-    const tthumb = h("div", { class: "thumb" });
-    const storedSecond = () => { const g = d.action && d.action.toggle; return g && typeof g.image === "string" && g.image ? g.image : null; };
-    const showSecond = async () => {
-      clear(tthumb);
-      const path = d.timage === undefined ? storedSecond() : d.timage;
-      const url = path ? await bc.image(path, 112) : null;
-      if (url && tthumb.isConnected) tthumb.append(h("img", { src: url, alt: "" }));
-    };
-    const secondRow = h("div", { class: "wide", hidden: true }, h("span", { class: "lab" }, t("dp_toggle_image")),
-      h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, tthumb),
-        h("button", { class: "btn", type: "button", onclick: async () => {
-          const cur = d.timage === undefined ? storedSecond() : d.timage;
-          const p = await openImageEditor({ target: "displaypad_key", current: cur || null });
-          if (p) { d.timage = p; touch(); showSecond(); }
-        } }, t("dp_insp_pick_image")),
-        h("button", { class: "btn", type: "button", onclick: async () => {
-          const picked = await pickFromLibrary();
-          const p = picked && await openImageEditor({ target: "displaypad_key", current: picked });
-          if (p) { d.timage = p; touch(); showSecond(); }
-        } }, t("dp_insp_from_library")),
-        h("button", { class: "btn", type: "button", onclick: () => { d.timage = null; touch(); showSecond(); } }, t("dp_insp_clear"))));
-    // type, value, double press; the "also on press" chain stays as the core has it (no `extra`)
-    const form = actionForm({ types: S.types, value: d.action, pages: S.pages, triggers: !bc.remote, onChange: () => { d.action = form.value(); touch(); },
+    // type, value, double press, the step list and the states (key-action-form.js)
+    // The keys a menu item may be fixed to: the pad's twelve but the menu key itself.
+    const menuSlots = Array.from({ length: NUM_KEYS }, (_v, n) => ({ idx: n, label: t("dp_key_n", { n: n + 1 }) }));
+    const form = actionForm({ types: S.types, value: d.action, pages: S.pages, triggers: !bc.remote, states: true,
+      // the fresh list also replaces the screen's own, so the next key (or this one after Apply) shows it too
+      reloadTypes: async () => { const r = await bc.call("displaypad.action_types"); const nt = parseTypes(r); if (r && r.ok) S.types = nt; return nt; },
+      menu: { slots: menuSlots, ownKey: i, picture: {
+        url: (path) => bc.image(path, 112),
+        pick: (cur) => openImageEditor({ target: "displaypad_key", current: cur || null }),
+        library: async () => { const picked = await pickFromLibrary(); return picked ? openImageEditor({ target: "displaypad_key", current: picked }) : null; },
+        design: (cur) => designPicture(cur) } },
+      onChange: () => { d.action = form.value(); touch(); },
       onPicture: (path) => { d.image = path; touch(); showThumb(); },
-      onToggle: (on) => { secondRow.hidden = !on; } });
+      statePicture: {
+        url: (path) => bc.image(path, 112),
+        pick: (_n, cur) => openImageEditor({ target: "displaypad_key", current: cur || null }),
+        library: async () => { const picked = await pickFromLibrary(); return picked ? openImageEditor({ target: "displaypad_key", current: picked }) : null; },
+        design: (_n, cur) => designPicture(cur),
+      } });
 
     // picture
     const thumb = h("div", { class: "thumb" });
@@ -500,6 +553,7 @@ export async function mount(el) {
       else url = await ensureImg(S.view, i, false, 112, true);
       if (url && thumb.isConnected) thumb.append(h("img", { src: url, alt: "" }));
       if (thumb.isConnected) { const lay = textLayer(d.text); if (lay) thumb.append(lay); }
+      refreshDesign();
     };
     const pickBtn = h("button", { class: "btn", type: "button", onclick: async () => {
       // The image editor (crop, rotate, flip; a GIF keeps every frame) hands back the prepared picture.
@@ -512,6 +566,23 @@ export async function mount(el) {
       const p = picked && await openImageEditor({ target: "displaypad_key", current: picked });
       if (p) { d.image = p; touch(); showThumb(); }
     } }, t("dp_insp_from_library"));
+    // The key designer: a symbol, a background and text drawn into a new picture; "Edit design" reopens the
+    // design of the picture the key has now (only when it was made there).
+    const designBtn = h("button", { class: "btn", type: "button", id: "ins-design", onclick: async () => {
+      const p = await openKeyDesigner({});
+      if (p) { d.image = p; touch(); showThumb(); }
+    } }, t("kd_open"));
+    const editDesignBtn = h("button", { class: "btn", type: "button", id: "ins-design-edit", hidden: true, onclick: async () => {
+      const p = await openKeyDesigner({ spec: editDesignBtn.__spec });
+      if (p) { d.image = p; touch(); showThumb(); }
+    } }, t("kd_edit"));
+    const refreshDesign = async () => {
+      const cur = typeof d.image === "string" ? d.image : (d.image === undefined && typeof k.image === "string" ? k.image : null);
+      const r = cur ? await bc.call("designer.load", { path: cur }) : null;
+      if (!editDesignBtn.isConnected) return;
+      editDesignBtn.__spec = r && r.ok ? r.spec : null;
+      editDesignBtn.hidden = !editDesignBtn.__spec;
+    };
     const clrBtn = h("button", { class: "btn", type: "button", onclick: () => { d.image = null; touch(); showThumb(); } }, t("dp_insp_clear"));
 
     // The "T" under the picture: text drawn over it, with its own small form.
@@ -536,18 +607,21 @@ export async function mount(el) {
       if (av.target !== undefined) params.target = av.target;
       params.double = av.double;
       if (av.hold) { params.hold = av.hold; params.release = av.release; params.repeat = av.repeat; }
-      if (av.toggle !== undefined) {
-        params.toggle = av.toggle;
-        if (av.toggle) {
-          const pic = d.timage === undefined ? av.toggle.image : d.timage;
-          params.toggle = { type: av.toggle.type, action: av.toggle.action };
-          if (pic) params.toggle.image = pic;
-        }
+      params.extra = av.actions || [];
+      params.run = av.run || {};
+      if (av.states !== undefined) params.states = av.states;
+      if (av.menu !== undefined) params.menu = av.menu;
+      // a Steam launch key without a picture of its own gets the game's cover (never over a picture the user chose)
+      // The core lists an empty key with its blank tile, a live key with its frame: neither is a picture the user chose.
+      const ownPicture = typeof k.image === "string" && k.image !== "" && !/\/dp_blank\.png$/.test(k.image) && !/\/frames\//.test(k.image);
+      if (av.type === "steam" && d.image === undefined && !ownPicture) {
+        const cover = await steamCoverPath(av.action);
+        if (cover) { d.image = cover; showThumb(); }
       }
       let r = await bc.call("displaypad.set_action", params);
       if (r.ok && d.image !== undefined) r = await bc.call("displaypad.set_image", { idx: i, path: d.image, page: S.view });
       apply.disabled = false;
-      if (!r.ok) return toast(t("ui_error", { err: r.error }), "err");
+      if (!r.ok) return toast(t("ui_error", { err: errText(r) }), "err");
       toast(t("dp_act_saved", { k: i + 1 }), "ok");
       S.dirty = false;
       await loadPages();                    // a page action may have made a page
@@ -565,12 +639,9 @@ export async function mount(el) {
           h("button", { class: "btn", type: "button", onclick: () => clearKey(i) }, t("dp_clear_key")), apply)),
       h("div", { class: "grid2" },
         form.el,
-        // The two pictures side by side when the window is low (a toggle key's second one), the hint after them.
-        h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")), h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), pickBtn, libBtn, clrBtn)),
-        secondRow,
+        h("div", { class: "wide" }, h("span", { class: "lab" }, t("dp_insp_image")), h("div", { class: "picrow" }, h("div", { class: "thumbcol" }, thumb, tHost), h("div", { class: "picbtns" }, pickBtn, libBtn, designBtn, editDesignBtn, clrBtn))),
         h("div", { class: "wide" }, h("label", { class: "lab", for: "ins-hint" }, t("dp_insp_hint")), hintIn))));
     showThumb();
-    showSecond();
   }
 
   // ── photo (optional): used only when its source file has a hotspot table here ──────
@@ -601,6 +672,11 @@ export async function mount(el) {
       renderPages();
     });
   });
+  // A pop-up menu opened or closed (or a live item drew a frame): the preview follows the pad.
+  scope.on("displaypad.menu", (_t, p) => {
+    const page = p && p.page != null ? p.page : S.view;
+    soon("menu" + page, async () => { await loadKeys(page); if (page === S.view) renderPad(); }, 0);
+  });
   scope.on("displaypad.fullscreen_changed", (_t, p) => {
     const page = p && p.page != null ? p.page : S.view;
     soon("fs" + page, () => reloadFullscreen(page));
@@ -608,15 +684,36 @@ export async function mount(el) {
   scope.on("displaypad.page_switched", (_t, p) => {
     const prev = S.current;
     S.current = p && p.page != null ? p.page : S.current;
-    if (S.view === prev && !S.dirty && S.pages.some((x) => x.id === S.current)) {   // follow the pad
+    rings.clear();
+    // Follow the pad, but not when it went by itself: a page timeout must not pull the editor away from the page being edited (#126).
+    // Nor after the editor's own switch: the editor is already where it wants to be (two quick clicks would make it jump).
+    const noFollow = !!(p && (p.origin === "timeout" || p.origin === "editor"));
+    if (S.view === prev && !noFollow && !S.dirty && S.pages.some((x) => x.id === S.current)) {   // follow the pad
       S.view = S.current; S.sel = null; S.draft = null;
       loadKeys(S.view).then(renderAll);
     } else if (S.view === S.current && given(S.current)) {
       loadKeys(S.view).then(() => { renderPages(); renderPad(); });   // Companion's pictures came up with it
     } else renderPages();
   });
+  // The ring on a key (a step list or a sound, one ring; the pad draws its own): kept for when the keys are drawn again.
+  scope.on("displaypad.key_progress", (_t, p) => {
+    if (!p || p.idx == null) return;
+    if (p.active) rings.set(p.idx, p.fraction); else rings.delete(p.idx);
+    if (p.page == null || p.page === S.view) setRing(padHost.querySelector(`.hs[data-idx="${p.idx}"] .face`), p.fraction, p.active);
+  });
+  // A notification rule's flash (core/notify_keys.py): over the key's face, only while its page is shown.
+  const flashes = new Map();
+  scope.on("displaypad.key_flash", (_t, p) => {
+    if (!p || p.idx == null || p.page !== S.view) return;
+    const face = padHost.querySelector(`.hs[data-idx="${p.idx}"] .face`);
+    const old = flashes.get(p.idx);
+    if (old) old();
+    const stop = showFlash(face, p);
+    if (stop) flashes.set(p.idx, stop); else flashes.delete(p.idx);
+  });
   scope.on("displaypad.key_frame", (_t, p) => {
     if (!p || S.view !== S.current) return;
+    if (S.menu.get(S.view)) { soon("menuframe", async () => { await loadKeys(S.view); renderPad(); }, 150); return; }
     soon("frame" + p.idx, async () => {
       await loadKeys(S.view);
       const url = await ensureImg(S.view, p.idx, true);

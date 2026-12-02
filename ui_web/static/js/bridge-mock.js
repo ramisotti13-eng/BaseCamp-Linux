@@ -88,13 +88,25 @@ export function createMock(emit) {
     { id: "clock", kind: "clock" },
     { id: "timer", kind: "timer" }, { id: "stopwatch", kind: "none" }, { id: "counter", kind: "counter" },
     { id: "status", kind: "status" },
-    { id: "pc_info", kind: "select", options: [{ value: "cpu", label: "CPU" }, { value: "ram", label: "RAM" }, { value: "disk", label: "Disk (/)" }, { value: "net", label: "Network (MB/s)" }] },
+    { id: "weather", kind: "weather" }, { id: "calendar", kind: "calendar" }, { id: "countdown", kind: "countdown" },
+    { id: "pc_info", kind: "select", options: [{ value: "cpu", label: "CPU" }, { value: "ram", label: "RAM" }, { value: "disk", label: "Disk (/)" }, { value: "net", label: "Network (MB/s)" }, { value: "cpu_temp", label: "CPU temperature" }] },
     { id: "_separator" },
     { id: "plugin_clock", label: "Clock widget", kind: "none" },
+    { id: "hue", label: "Hue", plugin: true, kind: "pform", form: { v: 1, notice: "", tone: "", fields: [
+      { id: "target", kind: "select", label: "Light or room", required: true, options: [
+        { value: "group:1", label: "Living room", group: "Rooms" }, { value: "light:1", label: "Desk lamp (Living room)", group: "Lights" }] },
+      { id: "op", kind: "select", label: "Action", options: [
+        { value: "toggle", label: "Toggle" }, { value: "bri", label: "Brightness", when: { target: ["group:1", "light:1"] } }] },
+      { id: "level", kind: "range", label: "Brightness", min: 1, max: 100, step: 1, default: 50, show_when: { op: ["bri"] } }] } },
   ];
 
   const clone = (o) => JSON.parse(JSON.stringify(o));
   // Light effects and session lighting: the settings as core/lighting_effects.py and core/session_lighting.py keep them.
+  const MIRROR = { running: false, kind: null, region: null, reason: null, fps: 10 };
+  const mirrorState = () => ({ on: true, running: MIRROR.running, kind: MIRROR.running ? MIRROR.kind : null,
+    size: MIRROR.running ? [1920, 1080] : null, region: MIRROR.region, fps: MIRROR.fps, reason: MIRROR.reason,
+    available: true, why: null, missing: [], install: {}, can_restore: !MIRROR.running });
+  const MIRROR_PREVIEW = "data:image/svg+xml;utf8," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='960' height='540'><rect width='960' height='540' fill='#141f3a'/><circle cx='480' cy='270' r='90' fill='#fd9d02'/></svg>");
   const FX = { settings: {
     enabled: true,
     notify: { enabled: true, dnd: true, quiet: { enabled: false, from: "22:00", to: "07:00" },
@@ -150,7 +162,7 @@ export function createMock(emit) {
       ev("displaypad.fullscreen_changed", { page: p }); ev("displaypad.key_changed", { page: p, idx: null });
       return { ok: true, page: p, cleared: had };
     },
-    "displaypad.action_types": () => ({ ok: true, types: TYPES }),
+    "displaypad.action_types": () => ({ ok: true, types: TYPES, legacy: [{ id: "hue_toggle", label: "Hue: Toggle Light", plugin: true, kind: "select", editable: true, options: [{ value: "light:1", label: "Desk lamp" }] }] }),
     "displaypad.library": () => {
       const cols = ["0038e2", "fd9d02", "16a34a", "e11d48", "7c3aed", "0ea5e9"], shapes = ["tri", "sq", "circ", "bars", "dot"];
       const entries = [];
@@ -246,8 +258,30 @@ export function createMock(emit) {
     "features.get": () => ({ ok: true, groups: ["integrations", "light", "keys", "other"], off_types: [],
       features: [["spotify", "integrations"], ["openrgb", "integrations"], ["companion", "integrations"], ["homeassistant", "integrations"],
         ["session_lighting", "light"], ["effects", "light"], ["scenes", "light"], ["net_keys", "keys"], ["timer_keys", "keys"],
-        ["status_keys", "keys"], ["profile_keys", "keys"], ["game_mode", "other"], ["everest_live", "other"], ["dashboard", "other"],
+        ["status_keys", "keys"], ["info_keys", "keys"], ["window_keys", "keys"], ["profile_keys", "keys"], ["game_mode", "other"], ["everest_live", "other"], ["dashboard", "other"],
         ["remote", "other"], ["system_check", "other"]].map(([id, group]) => ({ id, group, on: true, default: false, types: [], own: false, available: true, route: null, el: null })) }),
+
+    // core/livekeys/service.py: the place search (no network here) and the feeds' state
+    "livekeys.find_place": ({ query }) => ({ ok: true, places: [
+      { name: "München", admin: "Bayern", country: "DE", lat: 48.14, lon: 11.58, label: "München, Bayern, DE" },
+      { name: "Zürich", admin: "Zürich", country: "CH", lat: 47.37, lon: 8.55, label: "Zürich, Zürich, CH" },
+    ].filter((p) => !String(query || "").trim() || p.name.toLowerCase().startsWith(String(query).trim().toLowerCase().slice(0, 2))) }),
+    "livekeys.state": () => ({ ok: true, on: true, feeds: {} }),
+
+    // core/window_keys.py: a KDE desktop where one op (snap right) is greyed, to show the reason
+    "windowkeys.state": () => ({ ok: true, backend: "kwin",
+      ops: { next_monitor: null, maximize: null, minimize: null, close: null, snap_left: null, snap_right: "kwin_failed", screenshot: null } }),
+
+    // core/mirror/service.py: a window on the pad (a fake 1080p source with a test picture)
+    "mirror.state": () => ({ ok: true, ...mirrorState() }),
+    "mirror.sources": () => ({ ok: true, portal: true }),
+    "mirror.start": ({ kind, fps }) => {
+      MIRROR.running = true; MIRROR.kind = kind === "region" ? "region" : "window"; MIRROR.region = null; MIRROR.reason = null; MIRROR.fps = fps || 10;
+      return { ok: true, ...mirrorState() };
+    },
+    "mirror.stop": () => { MIRROR.running = false; MIRROR.reason = null; return { ok: true, ...mirrorState() }; },
+    "mirror.set_region": ({ rect }) => { MIRROR.region = rect; return { ok: true, ...mirrorState() }; },
+    "mirror.preview": () => ({ ok: true, size: [960, 540], image: MIRROR_PREVIEW }),
 
     // core/lighting_effects.py
     "lighting_effects.get": () => ({ ok: true, settings: clone(FX.settings), status: fxStatus(), devices: fxDevices() }),
@@ -302,6 +336,6 @@ export function createMock(emit) {
       return k === "image" ? "/mock/picture.png" : k === "folder" ? "/mock/folder" : k === "save" ? "/mock/" + ((opts && opts.name) || "export.json") : "/mock/file";
     },
     async open(url) { console.info("[mock] open", url); },
-    win: { minimize() { console.info("[mock] minimize"); }, toggleMaximize() {}, close() {} },
+    win: { minimize() { console.info("[mock] minimize"); }, toggleMaximize() {}, close() {}, setGeometry() {}, geometry() { return null; }, move() {}, reportMaximized() {} },
   };
 }

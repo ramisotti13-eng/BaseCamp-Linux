@@ -399,6 +399,15 @@ def _player_icon(name):
     return name.capitalize() if name else "Browser"
 
 
+def _two_lines(draw, text, font, width):
+    """The idle text in the user's language: one line where it fits, else
+    broken at its last space (German "Nichts wird abgespielt" on a key)."""
+    if draw.textlength(text, font=font) <= width or " " not in text:
+        return text
+    head, tail = text.rsplit(" ", 1)
+    return head + "\n" + tail
+
+
 class Plugin:
     panel_id = "now_playing"
     panel_label = "Now Playing"
@@ -1133,7 +1142,8 @@ class Plugin:
             img = Image.new("RGB", (w, h), (22, 22, 46))
             draw = ImageDraw.Draw(img)
             font = self._get_dp_font(max(12, h // 8))
-            draw.text((w // 2, h // 2), "No Media", fill=(80, 80, 120), font=font, anchor="mm")
+            draw.multiline_text((w // 2, h // 2), _two_lines(draw, self._idle_text(), font, w - 8),
+                                fill=(80, 80, 120), font=font, anchor="mm", align="center")
             return img
         lay = self._area_layout(info, size)
         img = lay["bg"].copy()
@@ -1211,6 +1221,15 @@ class Plugin:
             return                   # the pad moved on while this was drawn
         self.ctx.push_displaypad_image(key, img)
 
+    def _idle_text(self):
+        """"Nothing playing" in the user's language; English where the host
+        cannot translate (an older application, a test's stand-in)."""
+        try:
+            text = self.ctx.T("np_nothing")
+        except Exception:
+            text = None
+        return text if isinstance(text, str) and text and text != "np_nothing" else "Nothing playing"
+
     def _draw_frame(self, info):
         """The 102 x 102 picture for a key: the track (title, artist, status,
         cover), or the idle card when nothing plays. Used for the DisplayPad's
@@ -1219,7 +1238,8 @@ class Plugin:
             img = Image.new("RGB", (102, 102), (22, 22, 46))
             draw = ImageDraw.Draw(img)
             font = self._get_dp_font(10)
-            draw.text((20, 40), "No Media", fill=(80, 80, 120), font=font)
+            draw.multiline_text((51, 51), _two_lines(draw, self._idle_text(), font, 94),
+                                fill=(80, 80, 120), font=font, anchor="mm", align="center")
             return img
         title = info["title"]
         status = info.get("status", "")

@@ -5,6 +5,8 @@ import { t } from "../i18n.js";
 import { h, toast, makeScope, confirmDialog } from "../ui.js";
 import { openImageEditor } from "../image-editor.js";
 import { frame, statusBar } from "./dp-common.js";
+import * as features from "../features.js";
+import { mirrorCard } from "../mirror-card.js";
 
 let scope = null;
 
@@ -15,7 +17,7 @@ export async function mount(el) {
   const fr = frame(el, "settings", false);
   const sb = statusBar(scope);
 
-  const bright = h("input", { type: "range", id: "set-bright", min: 0, max: 100, step: 1 });
+  const bright = h("input", { type: "range", id: "set-bright", min: 0, max: 100, step: 25 });   // the pad has five levels (#124)
   const brightOut = h("output", { for: "set-bright" }, "");
   const rot = h("select", { class: "field", id: "set-rot" }, [0, 90, 180, 270].map((d) => h("option", { value: String(d) }, d + "°")));
   const deb = h("input", { class: "field", id: "set-deb", type: "number", min: 0, step: 0.05 });
@@ -226,9 +228,15 @@ export async function mount(el) {
   h("div", { class: "panel" },
     h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", id: "dp-lock-panel", style: "margin:0;font-weight:400" }, t("dp_lock_title"))),
     h("div", { class: "grid2" },
-      h("div", null, h("label", { class: "lab", for: "set-lock" }, t("dp_lock_label")), lockSel),
+      h("div", { class: "wide" }, h("label", { class: "lab", for: "set-lock" }, t("dp_lock_label")), lockSel),
       hoursRow, picRow, unwatched, previewBox,
       h("div", { class: "help wide" }, t("dp_lock_help")))))));
+  // A window or screen region on the pad: only with its switch on (Settings > Features), and not on a phone
+  // (the desktop's picker appears on the PC).
+  const showMirror = () => {
+    if (!scope || !scope.alive || bc.remote || !features.on("pad_mirror") || fr.main.querySelector("#mirror-card")) return;
+    fr.main.querySelector(".cols2 > .stack:last-child").append(mirrorCard(scope));
+  };
 
   scope.on("displaypad.settings_changed", (_t, p) => fill(p));
   scope.on("displaypad.power_changed", (_t, p) => fillPower(p));
@@ -237,6 +245,7 @@ export async function mount(el) {
   if (r.ok) fill(r.settings);
   if (pw.ok) fillPower(pw);
   else { hoursRow.hidden = picRow.hidden = previewBox.hidden = true; }
+  features.load().then(showMirror);
 }
 
 export function unmount() { if (scope) scope.dispose(); scope = null; }

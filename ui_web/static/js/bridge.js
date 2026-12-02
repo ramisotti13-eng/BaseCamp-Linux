@@ -6,7 +6,7 @@
 //   bc.image(path, size, animated)   -> Promise of a data URL or null (animated: an animated GIF stays a GIF)
 //   bc.pickFile({title, kind}) -> Promise of a path or null
 //   bc.openExternal(url)   -> opens http(s) URLs in the system browser
-//   bc.win.minimize() / toggleMaximize() / close()
+//   bc.win.minimize() / toggleMaximize(filled) / close() / setGeometry(x, y, w, h) / geometry() / move(x, y) / reportMaximized(b)
 //
 // Transports: pywebview (window.pywebview.api), devserver (HTTP + EventSource), mock (?mock).
 // The HTTP transport also serves the phone page (remote.html): a 401 from any /api/ request
@@ -96,8 +96,12 @@ function pywebviewTransport() {
     open: (url) => first(["open_external", "openExternal"], url),
     win: {
       minimize: () => first(["win_minimize", "minimize"]),
-      toggleMaximize: () => first(["win_toggle_maximize", "toggle_maximize", "toggleMaximize"]),
+      toggleMaximize: (filled) => first(["win_toggle_maximize", "toggle_maximize", "toggleMaximize"], filled),
       close: () => first(["win_close", "close"]),
+      setGeometry: (x, y, w, h) => first(["win_set_geometry"], x, y, w, h),
+      geometry: () => first(["win_geometry"]),
+      move: (x, y) => first(["win_move"], x, y),
+      reportMaximized: (filled) => first(["win_report_maximized"], !!filled),
     },
   };
 }
@@ -148,7 +152,7 @@ function devserverTransport() {
     },
     // A phone opens a link itself, not on the PC.
     open: (url) => (bc.remote ? window.open(url, "_blank", "noopener") : post("/api/open", { url })),
-    win: { minimize() {}, toggleMaximize() {}, close() {} },
+    win: { minimize() {}, toggleMaximize() {}, close() {}, setGeometry() {}, geometry() { return null; }, move() {}, reportMaximized() {} },
   };
 }
 
@@ -313,8 +317,12 @@ const bc = {
   },
   win: {
     minimize: () => ready.then(() => transport.win.minimize()),
-    toggleMaximize: () => ready.then(() => transport.win.toggleMaximize()),
+    toggleMaximize: (filled) => ready.then(() => transport.win.toggleMaximize(filled)),
     close: () => ready.then(() => transport.win.close()),
+    setGeometry: (x, y, w, h) => ready.then(() => transport.win.setGeometry(x, y, w, h)),
+    geometry: () => ready.then(() => transport.win.geometry()),
+    move: (x, y) => ready.then(() => transport.win.move(x, y)),
+    reportMaximized: (filled) => ready.then(() => transport.win.reportMaximized(filled)),
   },
   // Called by the Python side (pywebview) with a batch of [topic, payload] pairs.
   _emit: emit,

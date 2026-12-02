@@ -3,17 +3,59 @@
 // command takes the device. Also the rail entry ("Profile" first in every device's rail) and the toasts.
 import bc from "./bridge.js";
 import { t } from "./i18n.js";
-import { h, icon, clear, toast, confirmDialog, makeScope } from "./ui.js";
+import { h, icon, clear, toast, confirmDialog, modal, makeScope } from "./ui.js";
 import { openImageEditor } from "./image-editor.js";
 import * as features from "./features.js";
 
 const ERR_CODES = ["unknown_device", "no_adapter", "not_found", "limit", "last_profile", "bad_name", "bad_picture",
-  "bad_file", "wrong_device", "no_data", "snapshot_failed", "busy"];
+  "bad_file", "bad_mode", "wrong_device", "no_data", "snapshot_failed", "busy"];
 
 export function errMsg(r) {
   const code = r && r.code;
   if (code && ERR_CODES.includes(code)) return t("prof_err_" + code, (r && r.params) || {});
   return t("ui_error", { err: (r && r.error) || "?" });
+}
+
+const STEAM = "steam:";
+const isSteam = (program) => typeof program === "string" && program.startsWith(STEAM);
+
+/** The dialog that picks an installed Steam game (steam.games, with the covers steam.picture copies into
+ *  the library). Resolves to the app id, or null. */
+async function pickSteamGame() {
+  const r = await bc.call("steam.games");
+  const games = r && r.ok && Array.isArray(r.games) ? r.games : [];
+  return new Promise((resolve) => {
+    const list = h("div", { class: "steamlist", role: "listbox", style: "display:grid;gap:6px;max-height:50vh;overflow:auto;margin-top:8px" });
+    const filter = h("input", { class: "field", type: "search", placeholder: t("prof_steam_filter"), "aria-label": t("prof_steam_filter"), autocomplete: "off" });
+    let done = null;
+    const row = (g) => {
+      const thumb = h("span", { style: "width:36px;height:36px;border-radius:4px;overflow:hidden;flex:none;background:var(--card)" });
+      if (g.picture) {
+        bc.call("steam.picture", { appid: g.appid, kind: "cover" }).then(async (pr) => {
+          const url = pr && pr.ok && pr.path ? await bc.image(pr.path, 72) : null;
+          if (url && thumb.isConnected) thumb.append(h("img", { src: url, alt: "", style: "width:100%;height:100%;object-fit:cover" }));
+        }).catch(() => {});
+      }
+      return h("button", { class: "btn steamrow", type: "button", role: "option", "data-appid": g.appid, style: "display:flex;gap:10px;align-items:center;text-align:left",
+        onclick: () => done(g.appid) }, thumb, h("span", null, g.name));
+    };
+    const draw = () => {
+      clear(list);
+      const q = filter.value.trim().toLowerCase();
+      const shown = games.filter((g) => !q || g.name.toLowerCase().includes(q));
+      for (const g of shown) list.append(row(g));
+      if (!games.length) list.append(h("p", { class: "help" }, r && r.ok && r.steam === false ? t("steam_not_installed") : t("steam_none_found")));
+    };
+    filter.addEventListener("input", draw);
+    draw();
+    const { close } = modal({
+      title: t("prof_steam_title"),
+      body: h("div", null, h("p", { class: "help", style: "margin:0" }, t("prof_steam_help")), games.length ? filter : "", list),
+      buttons: (close) => { done = close; return [h("button", { class: "btn", type: "button", onclick: () => close(null) }, t("ui_cancel"))]; },
+      onClose: resolve,
+    });
+    void close;
+  });
 }
 
 const baseName = (p) => String(p || "").split(/[\\/]/).pop();
@@ -176,6 +218,14 @@ export async function mountProfiles(col, main, device) {
     drawName();
 
     const prog = h("input", { class: "field", type: "text", readonly: true, id: "prof-program", value: p.program || "", placeholder: t("prof_program_none"), title: p.program || "" });
+    if (isSteam(p.program)) {      // shown with the game's name, not the id
+      const id = p.program.slice(STEAM.length);
+      prog.value = t("prof_steam_game_n", { id });
+      bc.call("steam.games").then((r) => {
+        const g = r && r.ok && Array.isArray(r.games) ? r.games.find((x) => x.appid === id) : null;
+        if (g && prog.isConnected) prog.value = t("prof_steam_rule", { name: g.name });
+      }).catch(() => {});
+    }
     const clearBtn = p.program ? h("button", { class: "iconbtn prof-clear", type: "button", title: t("prof_program_clear"), "aria-label": t("prof_program_clear"), onclick: async () => {
       if (await call("set_program", { device, id: p.id, path: null })) load();
     } }, "×") : null;
@@ -184,6 +234,15 @@ export async function mountProfiles(col, main, device) {
       const path = await bc.pickFile({ title: t("prof_program_label"), kind: "any" });
       if (path && await call("set_program", { device, id: p.id, path })) load();
     } }, t("prof_browse"));
+
+    // "Steam game...": only while the feature is on
+    const steamBtn = (features.state() || []).some((f) => f.id === "steam" && f.on) ? h("button", { class: "btn", type: "button", id: "prof-steam", onclick: async () => {
+      const id = await pickSteamGame();
+      if (id && await call("set_program", { device, id: p.id, path: STEAM + id, mode: "run" })) load();
+    } }, t("prof_steam_game")) : null;
+
+    const modeBox = h("div", { class: "prof-mode", id: "prof-mode" });
+    drawMode(p, modeBox);
 
     const gmBox = h("div", { class: "prof-gm", id: "prof-gm" });
     drawGame(p, gmBox);
@@ -194,12 +253,38 @@ export async function mountProfiles(col, main, device) {
       progress,
       h("hr", { class: "prof-hr" }),
       h("label", { class: "lab", for: "prof-program" }, t("prof_program_label")),
-      h("div", { class: "prof-prog" }, h("div", { class: "prof-proginp" }, prog, clearBtn), browse),
+      h("div", { class: "prof-prog" }, h("div", { class: "prof-proginp" }, prog, clearBtn), browse, steamBtn),
+      modeBox,
       gmBox,
       h("div", { class: "prof-btns" },
         h("button", { class: "btn prof-wide", type: "button", onclick: () => doDuplicate(p) }, icon("copy"), t("prof_duplicate")),
         h("button", { class: "btn prof-wide", type: "button", id: "prof-reset", onclick: () => doReset(p) }, icon("refresh"), t("prof_reset"))));
     drawProgress();
+  }
+
+  // ── when the program rule switches: while it runs, or while its window has the focus (#130) ──
+  function drawMode(p, box) {
+    clear(box);
+    if (!p.program || isSteam(p.program)) return;      // a game rule always switches while the game runs
+    const feat = (features.state() || []).find((f) => f.id === "profile_focus");
+    const usable = !!feat && feat.available && feat.on;
+    const mode = p.program_mode === "focus" ? "focus" : "run";
+    const sel = h("select", { class: "field", id: "prof-program-mode", "aria-describedby": "prof-mode-note" },
+      h("option", { value: "run", selected: mode === "run" }, t("prof_mode_run")),
+      h("option", { value: "focus", selected: mode === "focus", disabled: !usable && mode !== "focus" }, t("prof_mode_focus")));
+    sel.addEventListener("change", async () => {
+      const r = await call("set_program", { device, id: p.id, path: p.program, mode: sel.value });
+      if (r) load(); else sel.value = mode;
+    });
+    let note = null;
+    if (!feat || !feat.available) {
+      const why = feat && feat.reason ? t("focus_why_" + feat.reason) : "";
+      note = h("p", { class: "help", id: "prof-mode-note" }, t("feat_unavailable_why", { why }));
+    } else if (!feat.on) {
+      note = h("p", { class: "help", id: "prof-mode-note" }, t("prof_mode_off"), " ",
+        bc.remote ? "" : h("a", { href: "#/settings/features" }, t("gm_open_settings")));
+    }
+    box.append(h("label", { class: "lab", for: "prof-program-mode" }, t("prof_mode_label")), sel, note);
   }
 
   // ── game mode: extras while the profile's program runs (core/game_mode.py) ──

@@ -5,6 +5,7 @@ A .bcpad is a zip:
     manifest.json        {format, format_version, app_version, name}
     pad.json             the pad (no id); a key's picture is "pictures/<name>"
     pictures/<name>      its pictures
+    sounds/<name>        the sound files its sound keys play (format 2)
 
 `write_bcpad` writes one, `read_bcpad` checks one strictly and returns what
 it holds without touching any pad folder.
@@ -23,6 +24,13 @@ GIF frames), a picture no key uses. A status key's "on" and "off" pictures
 path is dropped (it would name a file on this PC). An export packs them like
 a key's picture (map_status_pictures).
 
+Sounds (format 2, core/sound_files.py): `sounds/<a sound file name>` only, each
+sniffed to be what its extension says (bad_sound), at most MAX_SOUNDS files of
+at most 20 MB, MAX_SOUND_TOTAL_BYTES together (a budget of their own); a sound
+no key uses is refused. A sound key that names anything but "sounds/<a name in
+the file>" loses the name (it would name a file on this PC). A file without
+sounds is written as format 1, so an older application still reads it.
+
 Every picture is re-encoded: PNG, JPEG, BMP and WEBP become PNG (the first
 frame of an animated WEBP), a GIF stays a GIF, frame by frame.
 
@@ -39,14 +47,15 @@ import re
 import stat
 import zipfile
 
+from core import key_tree, sound_files
 from core.backup import _clean_name
 from core.commands import CommandError
-from core.net_actions import blank_secrets
+from core.net_actions import blank_calendar, blank_secrets
 from core.remote.policy import has_shell
 from core.vpads.model import MAX_NAME, NO_ACTION, validate_pad_json
 
 FORMAT = "basecamp-pad"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 MAX_ENTRIES = 300
 MAX_PICTURES = 200
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
@@ -57,6 +66,9 @@ MAX_FRAMES = 300
 MAX_GIF_PIXELS = 120 * 1000 * 1000      # width x height x frames
 PICTURE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "BMP")
 PICTURE_DIR = "pictures/"
+SOUND_DIR = "sounds/"
+MAX_SOUNDS = 50
+MAX_SOUND_TOTAL_BYTES = 128 * 1024 * 1024
 _PIC_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
@@ -119,16 +131,45 @@ def count_commands(pad_json):
     return n
 
 
-def write_bcpad(pad_json, path, version=""):
+def write_bcpad(pad_json, path, version="", sounds_folder=None):
     """Write a .bcpad of `pad_json` (a Pad.to_json() dict). A key's picture
     is read from its path and stored as pictures/img<n><ext>; a picture that
     is gone is left out. CommandError when the pad could not be imported
-    again (a picture that fails the import's checks, too many pictures)."""
+    again (a picture that fails the import's checks, too many pictures).
+    A sound key's file is read from `sounds_folder` (default: the sounds
+    folder) and stored as sounds/<name>; one that is gone is left out
+    (skipped_sounds)."""
     data = json.loads(json.dumps(pad_json))
     data.pop("id", None)
+    data.pop("home", None)          # a pin is this PC's; a shared pad is never pinned
     names = {}                      # source path -> name in the zip
     blobs = []                      # [(name, bytes)]
     skipped = [0]
+    sounds = {}                     # name -> bytes
+    sound_gone = set()
+
+    def pack_sound(name):
+        """"sounds/<name>" of a sound key's file, or "" when it is gone."""
+        if name in sounds:
+            return SOUND_DIR + name
+        if name in sound_gone:
+            return ""
+        try:
+            with open(sound_files.path_of(name, sounds_folder), "rb") as f:
+                raw = f.read(sound_files.MAX_BYTES + 1)
+            kind = sound_files.sniff(raw[:96])
+            if len(raw) > sound_files.MAX_BYTES or not sound_files.same_kind(
+                    kind, os.path.splitext(name)[1]):
+                raise sound_files.SoundFileError("bad_format")
+        except (OSError, sound_files.SoundFileError):
+            sound_gone.add(name)
+            return ""
+        if len(sounds) >= MAX_SOUNDS:
+            raise _err("the pad has more than %d sounds" % MAX_SOUNDS, "too_many")
+        sounds[name] = raw
+        if sum(len(b) for b in sounds.values()) > MAX_SOUND_TOTAL_BYTES:
+            raise _err("the sounds are too large to share", "too_large")
+        return SOUND_DIR + name
 
     def pack(src):
         """"pictures/<name>" of the picture at `src` in the zip, or ""."""
@@ -158,12 +199,13 @@ def write_bcpad(pad_json, path, version=""):
             if isinstance(key.get("action"), dict):
                 key["action"] = blank_secrets(key["action"])    # no token in a shared file
                 # a status key's own pictures travel in the file too
-                key["action"] = map_status_pictures(key["action"], pack)
+                key["action"] = map_action_pictures(key["action"], pack)
+                key["action"] = sound_files.map_sound_files(key["action"], pack_sound)
             key["image"] = pack(key.get("image"))
     skipped = skipped[0]
     if sum(len(b) for _n, b in blobs) > MAX_TOTAL_BYTES:
         raise _err("the pictures are too large to share", "too_large")
-    manifest = {"format": FORMAT, "format_version": FORMAT_VERSION,
+    manifest = {"format": FORMAT, "format_version": FORMAT_VERSION if sounds else 1,
                 "app_version": str(version or ""), "name": str(data.get("name", ""))}
     dest = os.path.abspath(path)
     part = dest + ".part"
@@ -173,6 +215,8 @@ def write_bcpad(pad_json, path, version=""):
             z.writestr("pad.json", json.dumps(data, indent=2, ensure_ascii=False))
             for name, raw in blobs:
                 z.writestr(PICTURE_DIR + name, raw)
+            for name, raw in sorted(sounds.items()):
+                z.writestr(SOUND_DIR + name, raw)
         os.replace(part, dest)
     except OSError as e:
         try:
@@ -181,7 +225,8 @@ def write_bcpad(pad_json, path, version=""):
             pass
         raise _err("the file could not be written: %s" % e, "write_failed") from None
     return {"path": dest, "pictures": len(blobs), "skipped": skipped,
-            "commands": count_commands(data)}
+            "commands": count_commands(data), "sounds": len(sounds),
+            "skipped_sounds": len(sound_gone)}
 
 
 # ── read ──────────────────────────────────────────────────────────────────
@@ -192,6 +237,7 @@ class Shared:
         self.manifest = {}
         self.pad = {}           # validate_pad_json's copy; a key's image is a name in `pictures` or ""
         self.pictures = {}      # name -> (re-encoded bytes)
+        self.sounds = {}        # "sounds/<name>" -> bytes (a key's file is that zip name)
         self.commands = 0
 
 
@@ -223,6 +269,7 @@ def read_bcpad(path):
             raise _err("too many entries in the pad file", "too_many")
         seen, files = set(), {}
         declared = 0
+        declared_sounds = 0
         for info in infos:
             parts = _clean_name(info.filename)
             if parts is None:
@@ -238,7 +285,7 @@ def read_bcpad(path):
             if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
                 raise _err("%r is a link or a special file" % info.filename, "bad_type")
             if info.is_dir() or kind == stat.S_IFDIR:
-                if parts != ["pictures"]:
+                if parts not in (["pictures"], ["sounds"]):
                     raise _err("%r is not part of a pad file" % info.filename, "bad_path")
                 continue
             name = "/".join(parts)
@@ -246,16 +293,25 @@ def read_bcpad(path):
                 limit = MAX_JSON_BYTES
             elif len(parts) == 2 and parts[0] == "pictures" and _PIC_NAME.fullmatch(parts[1]):
                 limit = MAX_PICTURE_BYTES
+            elif len(parts) == 2 and parts[0] == "sounds" and sound_files.NAME_RE.fullmatch(parts[1]):
+                limit = sound_files.MAX_BYTES
             else:
                 raise _err("%r is not part of a pad file" % info.filename, "bad_path")
             if info.file_size > limit:
                 raise _err("a file in the pad file is too large: %r" % info.filename, "too_large")
-            declared += info.file_size
-            if declared > MAX_TOTAL_BYTES:
-                raise _err("the pad file holds too much data", "too_large")
+            if name.startswith(SOUND_DIR):
+                declared_sounds += info.file_size
+                if declared_sounds > MAX_SOUND_TOTAL_BYTES:
+                    raise _err("the pad file holds too many sounds", "too_large")
+            else:
+                declared += info.file_size
+                if declared > MAX_TOTAL_BYTES:
+                    raise _err("the pad file holds too much data", "too_large")
             files[name] = (info, limit)
         if sum(1 for n in files if n.startswith(PICTURE_DIR)) > MAX_PICTURES:
             raise _err("more than %d pictures in the pad file" % MAX_PICTURES, "too_many")
+        if sum(1 for n in files if n.startswith(SOUND_DIR)) > MAX_SOUNDS:
+            raise _err("more than %d sounds in the pad file" % MAX_SOUNDS, "too_many")
         for need in ("manifest.json", "pad.json"):
             if need not in files:
                 raise _err("the file has no %s: it is not a pad file of this application" % need, "no_manifest")
@@ -297,7 +353,29 @@ def read_bcpad(path):
             return ""
         for pg in pad["pages"].values():
             for key in pg["keys"].values():
-                key["action"] = map_status_pictures(key["action"], status_ref)
+                key["action"] = map_action_pictures(key["action"], status_ref)
+        used_sounds = set()
+
+        def sound_ref(v):
+            # a sound key's file: a sound in the zip, or dropped
+            if v.startswith(SOUND_DIR) and v in files:
+                used_sounds.add(v)
+                return v
+            return ""
+        for pg in pad["pages"].values():
+            for key in pg["keys"].values():
+                key["action"] = sound_files.map_sound_files(key["action"], sound_ref)
+        sound_budget = MAX_SOUND_TOTAL_BYTES
+        for name in sorted(files):
+            if not name.startswith(SOUND_DIR):
+                continue
+            if name not in used_sounds:
+                raise _err("a sound is used by no key: %r" % name, "bad_pad")
+            data = _read_limited(z, files[name][0], sound_files.MAX_BYTES, sound_budget)
+            sound_budget -= len(data)
+            if not sound_files.same_kind(sound_files.sniff(data[:96]), os.path.splitext(name)[1]):
+                raise _err("a sound is not what its name says: %r" % name, "bad_sound")
+            out.sounds[name] = data
         for name in sorted(files):
             if not name.startswith(PICTURE_DIR):
                 continue
@@ -319,7 +397,7 @@ def read_bcpad(path):
         for key in pg["keys"].values():
             if key["image"]:
                 key["image"] = renamed[key["image"]]
-            key["action"] = map_status_pictures(key["action"], lambda v: renamed.get(v, ""))
+            key["action"] = map_action_pictures(key["action"], lambda v: renamed.get(v, ""))
     out.pad = pad
     out.commands = count_commands(pad)
     return out
@@ -359,12 +437,7 @@ def map_status_pictures(action, fn, _depth=0):
     t = out.get("type")
     if t == "status" and isinstance(out.get("action"), str):
         out["action"] = _map_status_text(out["action"], fn)
-    for chain in ("actions", "extra"):
-        if isinstance(out.get(chain), list):
-            out[chain] = [map_status_pictures(a, fn, _depth + 1) for a in out[chain]]
-    for sub in ("double", "hold", "release"):
-        if isinstance(out.get(sub), dict):
-            out[sub] = map_status_pictures(out[sub], fn, _depth + 1)
+    out = key_tree.map_children(out, lambda c, _o: map_status_pictures(c, fn, _depth + 1))
     if t == "set_key" and isinstance(out.get("action"), str):
         try:
             target = json.loads(out["action"])
@@ -373,6 +446,12 @@ def map_status_pictures(action, fn, _depth=0):
         if isinstance(target, dict):
             out["action"] = json.dumps(map_status_pictures(target, fn, _depth + 1))
     return out
+
+
+def map_action_pictures(action, fn):
+    """map_status_pictures, and the pictures of states (and menu items) too:
+    every one of them is fn(path)."""
+    return key_tree.map_pictures(map_status_pictures(action, fn), fn)
 
 
 def strip_commands(pad):
@@ -385,6 +464,16 @@ def strip_commands(pad):
                 key["action"] = dict(NO_ACTION)
                 n += 1
     return n
+
+
+def blank_calendars(pad):
+    """Empty every calendar address of an imported pad (in place), whatever the
+    commands switch says: the address is a secret of the PC it was made on, and
+    a phone must not be able to bring one in."""
+    for pg in pad["pages"].values():
+        for key in pg["keys"].values():
+            if isinstance(key.get("action"), dict):
+                key["action"] = blank_calendar(key["action"])
 
 
 def unique_name(name, taken):

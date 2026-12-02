@@ -89,10 +89,16 @@ export async function mount(el) {
       const r = await bc.call("settings.set_remember_window", { enabled: v });
       if (!r.ok) { box.checked = !v; toast(errText(r), "err"); } else toast(t("settings_saved"), "ok");
     }), { title: t("settings_remember_window_hint"), id: "settings-remember-window" }));
+    // Moving weather symbols on the keys (default on); off, they show the still symbol. Harmless, so a phone may switch it too.
+    appHost.append(Object.assign(check(t("settings_animations"), s.animations !== false, async (v, box) => {
+      const r = await bc.call("settings.set_animations", { enabled: v });
+      if (!r.ok) { box.checked = !v; toast(errText(r), "err"); } else toast(t("settings_saved"), "ok");
+    }), { title: t("settings_animations_hint"), id: "settings-animations" }));
     // The classic interface of 3.x: chosen here, back again in its own settings.
     // On the autostart line: a row of its own would make the page scroll at 1100x700.
-    if (!phone) appHost.append(h("button", { class: "btn uiswitch", type: "button", id: "settings-classic", title: t("settings_ui_classic_hint"),
-      onclick: toClassic }, t("settings_ui_classic_btn")));
+    // on a line of its own under the boxes: beside three of them it ran out of the panel
+    if (!phone) appHost.append(h("div", { class: "uiswitchrow" }, h("button", { class: "btn uiswitch", type: "button", id: "settings-classic",
+      title: t("settings_ui_classic_hint"), onclick: toClassic }, t("settings_ui_classic_btn"))));
   }
   async function toClassic() {
     const ok = await confirmDialog({ title: t("settings_ui_classic"), message: t("settings_ui_classic_confirm"),
@@ -424,6 +430,34 @@ export async function mount(el) {
   scope.on("game_mode.state", () => { if (!phone && features.on("game_mode")) drawGM(); });
   if (!phone && features.on("game_mode")) drawGM();
 
+  // ── sound keys into the microphone: which microphone goes in (core/virtual_mic.py) ──
+  const skHost = h("div", { id: "sk-body" });
+  async function drawSK() {
+    const r = await bc.call("virtual_mic.sources");
+    if (!scope.alive) return;
+    clear(skHost);
+    if (!r.ok) { skHost.append(h("p", { class: "help warn" }, errText(r))); return; }
+    const list = r.sources || [];
+    const sel = h("select", { class: "field", id: "sk-mic" });
+    sel.append(h("option", { value: "" }, t("sk_mic_default")));
+    for (const s of list) sel.append(h("option", { value: s.name }, s.description || s.name));
+    // A chosen microphone that is unplugged stays chosen (it is found again by its name).
+    if (r.chosen && !list.some((s) => s.name === r.chosen)) sel.append(h("option", { value: r.chosen }, t("sk_mic_missing", { name: r.chosen })));
+    sel.value = r.chosen || "";
+    sel.addEventListener("change", async () => {
+      const x = await bc.call("virtual_mic.set_source", { name: sel.value });
+      if (!scope.alive) return;
+      if (!x.ok) { toast(errText(x), "err"); drawSK(); return; }
+      toast(t("settings_saved"), "ok");
+      drawSK();
+    });
+    skHost.append(h("label", { class: "lab", for: "sk-mic", style: "margin-top:14px" }, t("sk_mic")), sel,
+      h("p", { class: "help", style: "margin-top:8px" }, t("sk_mic_help")),
+      list.length ? "" : h("p", { class: "help warn", id: "sk-none" }, t("sk_mic_none")),
+      r.fallback ? h("p", { class: "help warn", id: "sk-fallback", role: "status" }, t("sk_mic_fallback")) : "");
+  }
+  if (!phone && features.on("soundboard_mic")) drawSK();
+
   // ── PC lighting through OpenRGB: where its SDK server is (core/openrgb/service.py) ──
   const orgbHost = h("div", { id: "orgb-body" });
   async function drawOrgb() {
@@ -471,6 +505,7 @@ export async function mount(el) {
       pcOnly(withId("settings-profiles", panel(t("settings_profiles"), h("div", { style: "margin-top:16px" }, profHost)))),
       // The panels of optional features only while they are on (Settings > Features).
       features.on("session_lighting") ? pcOnly(withId("settings-session-lighting", panel(t("sl_title"), slHost))) : null,
+      features.on("soundboard_mic") ? pcOnly(withId("settings-sound-keys", panel(t("sk_title"), skHost))) : null,
       features.on("game_mode") ? pcOnly(withId("settings-game-mode", panel(t("gm_title"), gmHost))) : null,
       features.on("openrgb") ? withId("settings-openrgb", panel(t("orgb_title"), orgbHost)) : null),
     h("div", { class: "stack" },

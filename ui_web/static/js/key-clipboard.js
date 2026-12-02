@@ -1,5 +1,5 @@
 // One copied key (plan beyond K2, phase 1 item 3): its action (with the double press, hold, release,
-// repeat and the "also on press" chain), its picture and its text, for pasting on another key of the
+// repeat, the steps and the states), its picture and its text, for pasting on another key of the
 // DisplayPad or a virtual pad. Kept in this window only, gone when it closes.
 //
 //   copyKey({kind: "dp"|"vpad", action, image, text})   kind says whose text format it is
@@ -26,9 +26,15 @@ export function onClip(fn) { subs.add(fn); return () => subs.delete(fn); }
 export function pasteAction(c, kind) {
   if (!c) return { error: "key_clip_empty" };
   const a = clone(c.action) || { type: "none", action: "" };
-  const pageIn = (x) => x && typeof x === "object" && x.type === "page";
-  if (c.kind !== kind && (pageIn(a) || pageIn(a.double) || pageIn(a.hold) || pageIn(a.release)
-      || (Array.isArray(a.actions) && a.actions.some(pageIn)))) return { error: "key_clip_page_other" };
+  // a page step anywhere in the key: its own type, the double press, hold, release, the steps, the states' steps and a menu's items
+  const pageIn = (x, depth = 0) => {
+    if (!x || typeof x !== "object" || depth > 6) return false;
+    if (x.type === "page") return true;
+    return [x.double, x.hold, x.release, x.toggle, ...(Array.isArray(x.actions) ? x.actions : []), ...(Array.isArray(x.states) ? x.states : []),
+      ...(x.menu && Array.isArray(x.menu.items) ? x.menu.items : [])]
+      .some((c) => pageIn(c, depth + 1));
+  };
+  if (c.kind !== kind && pageIn(a)) return { error: "key_clip_page_other" };
   if (kind !== "dp") { delete a.hold; delete a.release; delete a.repeat; }   // the DisplayPad's alone so far
   return { action: a };
 }

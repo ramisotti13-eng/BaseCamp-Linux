@@ -56,6 +56,7 @@ class WindowControls:
         self._tray = tray or (lambda: False)
         self._shell = shell
         self.maximized = False
+        self._normal = None
         events = getattr(window, "events", None)
         for name, handler in (("maximized", self._on_maximized),
                               ("restored", self._on_restored)):
@@ -64,21 +65,80 @@ class WindowControls:
                 ev += handler
 
     def _on_maximized(self, *_a):
-        self.maximized = True
+        self._set_maximized(True)
 
     def _on_restored(self, *_a):
-        self.maximized = False
+        self._set_maximized(False)
+
+    def _set_maximized(self, value):
+        self.maximized = bool(value)
+        if self._shell is not None:
+            self._shell.maximized = bool(value)
+
+    def report_maximized(self, filled):
+        """The page saw the window fill (or no longer fill) the screen's work
+        area. The toolkit's own events miss a window the window manager
+        maximised (Qt compares the whole state flags with Maximized, so an
+        active window never matches), and then the maximise button did
+        nothing and the filled size was saved as the normal one (#127)."""
+        self._set_maximized(filled)
+        return True
 
     def minimize(self):
         self._w.minimize()
 
-    def toggle_maximize(self):
-        if self.maximized:
+    def geometry(self):
+        """[x, y, w, h] of the window as the toolkit has it (screen
+        coordinates of the toolkit), or None. The page drags relative to this
+        and never trusts its own screenX: that is not the toolkit's origin
+        on a second screen or a scaled one (#131)."""
+        try:
+            vals = [getattr(self._w, k) for k in ("x", "y", "width", "height")]
+        except Exception:
+            return None
+        if any(not isinstance(v, int) for v in vals):
+            return None
+        return vals
+
+    def toggle_maximize(self, filled=None):
+        """`filled`: whether the page sees the window fill the screen; it
+        beats the tracked flag, which a window manager can leave behind."""
+        now = self.maximized if filled is None else bool(filled)
+        if now:
             self._w.restore()
-            self.maximized = False
+            self._set_maximized(False)
+            n = self._normal
+            if n is not None:
+                self._w.resize(n[2], n[3])
+                self._w.move(n[0], n[1])
+            elif filled:
+                # Maximised by the window manager, no size to go back to
+                # (started so, or maximised with the keyboard).
+                self._w.resize(*SIZE)
         else:
+            self._normal = self.geometry()
             self._w.maximize()
-            self.maximized = True
+            self._set_maximized(True)
+
+    def move_to(self, x, y):
+        """The top bar's drag: a new place, not while maximised."""
+        if self.maximized:
+            return False
+        self._w.move(x, y)
+        return True
+
+    def set_geometry(self, x, y, w, h):
+        """A drag on the window's edge (js/window-resize.js): the frameless
+        window has no border of its own. Not while maximised; never below
+        the minimum size (the page keeps the far edge in place, see
+        dragged() there)."""
+        if self.maximized:
+            return False
+        min_w, min_h = MIN_SIZE
+        w, h = max(w, min_w), max(h, min_h)
+        self._w.resize(w, h)
+        self._w.move(x, y)
+        return True
 
     def close(self):
         if self._shell is not None:
@@ -110,8 +170,8 @@ def file_picker(webview, window_ref):
         dialog = getattr(getattr(webview, "FileDialog", None), wanted, None)
         if dialog is None:
             dialog = getattr(webview, legacy)
-        types = (("Images (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp)", "All files (*.*)")
-                 if kind == "image" else ())
+        types = {"image": ("Images (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp)", "All files (*.*)"),
+                 "sound": ("Sounds (*.wav;*.ogg;*.oga;*.opus;*.flac;*.mp3)", "All files (*.*)")}.get(kind, ())
         extra = {"save_filename": name} if kind == "save" and name else {}
         result = window.create_file_dialog(dialog, allow_multiple=False, file_types=types, **extra)
         if not result:
@@ -288,6 +348,10 @@ def main(argv=None, webview=None, build=None, tray=None, shell_options=None):
             shell.leave = leave
             # A Qt-wide quit (logout, Ctrl+C) leaves the same way.
             _qapp.leave_instead = leave
+            # The remembered places against the screens (a monitor left of
+            # the primary one, a monitor taken away), #131.
+            pad_windows.qt_origin = True
+            shell.place_on_screens(pad_windows.read_screens())
     try:
         # The pad windows open at the last quit come back with the window
         # (also --minimized: they are windows of their own). After the core

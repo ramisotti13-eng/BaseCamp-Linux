@@ -29,13 +29,22 @@ import threading
 import time
 import unicodedata
 
+from core import key_steps
+
 ACTION_TYPES = ["none", "shell", "url", "folder", "app", "page", "obs", "macro",
-                "http", "mqtt", "profile", "spotify", "openrgb", "scene", "audio_output", "media",
+                "http", "mqtt", "profile", "spotify", "openrgb", "scene", "audio_output", "media", "sound", "sound_stop",
                 "keypress", "text", "set_key", "clock", "pc_info",
-                "timer", "stopwatch", "counter", "status"]
+                "timer", "stopwatch", "counter", "status", "weather", "calendar", "countdown",
+                "set_state", "popup", "discord", "window", "steam"]
+# Types only the web interface offers (the classic CustomTkinter panel does not).
+WEB_ONLY_TYPES = ("set_state", "popup", "discord", "window", "steam")
 # Keys that draw themselves and keep doing so (live.py): a press runs only
 # their "also on press" steps.
-LIVE_TYPES = ("clock", "pc_info", "timer", "stopwatch", "counter", "status")
+LIVE_TYPES = ("clock", "pc_info", "timer", "stopwatch", "counter", "status",
+              "weather", "calendar", "countdown")
+# Steps a countdown does not run at zero (livekeys): they need the pad's own
+# runner (a page, back, set_key, a state or a menu) or draw the key themselves.
+ZERO_SKIP = ("page", "back", "set_key", "set_state", "popup") + LIVE_TYPES
 # The live types a press changes (core/timer_keys.py): press, double press = reset.
 COUNT_TYPES = ("timer", "stopwatch", "counter")
 # Types that talk to the network (core/net_actions.py): a failure flashes the key.
@@ -44,7 +53,7 @@ NET_TYPES = ("http", "mqtt")
 # switch to a profile that is gone (core/profile_keys.py), a Spotify key that
 # cannot do its job (core/spotify_keys.py), an OpenRGB key whose server is not
 # there (core/openrgb/keys.py).
-FLASH_TYPES = NET_TYPES + ("profile", "spotify", "openrgb", "scene", "audio_output", "media")
+FLASH_TYPES = NET_TYPES + ("profile", "spotify", "openrgb", "scene", "audio_output", "media", "sound", "discord", "window", "steam")
 # Secondary "also on press" action types (issue #16). A key that otherwise only
 # renders a widget (System Monitor, plugin keys) can additionally fire one of
 # these on press, so it is no longer a dead key. Kept to the simple free-text
@@ -82,7 +91,8 @@ def menu_order(label):
     return (plain.casefold(), str(label))
 
 
-def action_type_entries(translate, plugin_labels=(), include_page=True, sort_key=menu_order):
+def action_type_entries(translate, plugin_labels=(), include_page=True, sort_key=menu_order,
+                        include_web_only=False):
     """(id, label) pairs of the action menu, in menu order.
 
     None first, since it is what a key starts as and how one is cleared. Then
@@ -95,7 +105,8 @@ def action_type_entries(translate, plugin_labels=(), include_page=True, sort_key
     to an id by position and two lists kept in step by hand would drift.
     `plugin_labels` is [(id, label)] of the plugins' action types.
     """
-    ids = [t for t in ACTION_TYPES if include_page or t != "page"]
+    ids = [t for t in ACTION_TYPES if (include_page or t != "page")
+           and (include_web_only or t not in WEB_ONLY_TYPES)]
 
     def label(tid):
         key = label_key(tid)
@@ -114,7 +125,8 @@ def action_type_entries(translate, plugin_labels=(), include_page=True, sort_key
 # ── Building an action from an editor's fields ───────────────────────────────
 
 def build_action(btype, value, sec_type="none", sec_value="", dbl_type="none",
-                 dbl_value="", page_target=None, hue_target="", page_exists=None):
+                 dbl_value="", page_target=None, hue_target="", page_exists=None,
+                 old_chain=None):
     """What the button actions window stores for one key, from its fields:
     the type, the value field, the "also on press" row (#16/#17), the
     double-click row (#47), the page picked for a page key (#30) and, for
@@ -166,6 +178,9 @@ def build_action(btype, value, sec_type="none", sec_value="", dbl_type="none",
             double = step
     # Primary 'page' action carries the target picked in the combo (#30).
     target = page_target if btype == "page" else None
+    if old_chain and (len(old_chain) > 1 or any(
+            isinstance(st, dict) and key_steps.delay_of(st) for st in old_chain)):
+        extra = None
     return {"btype": btype, "action": action, "extra": extra,
             "target": target, "double": double}
 
@@ -268,7 +283,7 @@ class ActionRunner:
 
     `model` is the PageModel, `scheduler` the core scheduler every method
     here runs on, `env` an ActionEnv. Page switches and 'set_key' edits are
-    handed back through `switch_page(page, show_hints)` and
+    handed back through `switch_page(page, show_hints[, origin])` and
     `set_key(action_json, key)`, scheduled rather than called, as the panel
     did with after(0).
     """
@@ -300,6 +315,17 @@ class ActionRunner:
         # (key idx) -> None: a toggle key flipped to its other state (stored
         # already); the owner puts that state's picture on the pad.
         self.toggled = None
+        # (run_key, key idx, fraction | None) -> None: a running step list
+        # moved on (None: it ended or was stopped). The owner draws the ring.
+        self.progress = None
+        # (value_json, key idx) -> None: a "set_state" action ran; the owner
+        # puts the key in that state. Called on the scheduler.
+        self.set_state = None
+        # (key idx) -> None: a "popup" key was pressed (the menu, Part D).
+        self.popup = None
+        # Step lists (core/key_steps.py): run on the scheduler, never sleeping.
+        self.steps = key_steps.StepRunner(
+            scheduler, self._run_step, on_progress=self._on_progress, on_failed=self._on_failed)
         self.press_clock = time.monotonic
         self._last_press = {}    # key idx -> when a counting key was last pressed
         # Hold, release and repeat (plan beyond K2, phase 1 item 2): key idx ->
@@ -325,12 +351,13 @@ class ActionRunner:
         self.note_keypress()
         if idx in self.down:
             self.key_released(idx)       # its release was missed
-        if self._model_opt("get_toggle_action", idx) is not None:
-            self._toggle_press(idx)      # no double press, hold, release or repeat
+        if self._model_opt("get_states", idx):
+            self._state_press(idx)       # no double press, hold, release or repeat
             return
         hold = self._model_opt("get_hold_action", idx)
         if hold is not None and releases:
-            st = {"hold": None, "held": False, "repeat": None, "since": self.press_clock()}
+            st = {"hold": None, "held": False, "repeat": None, "since": self.press_clock(),
+                  "release": self._model_opt("get_release_action", idx)}
             st["hold"] = self.scheduler.call_later(int(hold["ms"]), self._hold_fired, idx)
             self.down[idx] = st
             return
@@ -339,24 +366,26 @@ class ActionRunner:
         if not every and auto_repeats(self.model.get_action_dict(idx)):
             every = AUTO_REPEAT_MS
         if releases and (every or self._model_opt("get_release_action", idx) is not None):
-            st = {"hold": None, "held": False, "repeat": None, "since": self.press_clock()}
+            st = {"hold": None, "held": False, "repeat": None, "since": self.press_clock(),
+                  "release": self._model_opt("get_release_action", idx)}
             if every:
                 st["repeat"] = self.scheduler.call_later(self.repeat_delay_ms, self._repeat, idx, every)
             self.down[idx] = st
         elif not releases:
             self._run_release(idx)
 
-    def _toggle_press(self, idx):
-        """A toggle key: the action of the state it is in (its own action and
-        chain in the first, the toggle's action in the second), then the
-        other state, stored, and its picture on the pad."""
-        tog = self.model.get_toggle_action(idx)
-        if tog.get("on"):
-            if tog.get("type", "none") not in ("none", ""):
-                self.run_one(tog["type"], tog.get("action", ""), idx, step=tog)
-        else:
-            self.fire_chain(idx)
-        self.model.flip_toggle(idx)
+    def _state_press(self, idx):
+        """A key with states: the steps of the state it is in, then the next
+        state, stored, and its picture on the pad. A press while its list
+        still runs does nothing when the key ignores re-presses."""
+        opts = self._run_options(idx)
+        if self.steps.running(idx) and opts.get("again") != "restart":
+            return
+        steps = self._model_opt("state_steps", idx)
+        if steps is None:
+            steps = self._steps_of(idx)
+        self.run_steps(idx, idx, steps, opts)
+        self.model.advance_state(idx)
         if self.toggled is not None:
             self.toggled(idx)
 
@@ -372,7 +401,9 @@ class ActionRunner:
             self.scheduler.cancel(st["repeat"])
         if self._model_opt("get_hold_action", idx) is not None and not st.get("held"):
             self._tap(idx)
-        self._run_release(idx)
+        rel = st.get("release")
+        if isinstance(rel, dict):
+            self.run_one(rel.get("type", "none"), rel.get("action", ""), idx, step=rel)
 
     def _hold_fired(self, idx):
         st = self.down.get(idx)
@@ -406,13 +437,21 @@ class ActionRunner:
             self.run_one(rel.get("type", "none"), rel.get("action", ""), idx, step=rel)
 
     def cancel_holds(self):
-        """Forget keys held down (a page switch): their hold and repeats end,
-        nothing more runs for them."""
-        for st in self.down.values():
+        """Forget keys held down (a page switch, a menu opening): their hold
+        and repeats end. The release action of a key still held runs now, as
+        captured when it went down: a release that never reaches the key (it
+        belongs to a page or a menu that is gone) must not leave a push to
+        talk open."""
+        held, self.down = self.down, {}
+        for idx, st in held.items():
             for h in (st.get("hold"), st.get("repeat")):
                 if h is not None:
                     self.scheduler.cancel(h)
-        self.down.clear()
+            if st.get("hold") is not None and not st.get("held"):
+                continue        # a hold key whose hold has not fired: its press never acted, nothing to undo
+            rel = st.get("release")
+            if isinstance(rel, dict):
+                self.run_one(rel.get("type", "none"), rel.get("action", ""), idx, step=rel)
 
     def _tap(self, idx):
         """A press as it always was: the double press, a counting key, or the
@@ -474,61 +513,117 @@ class ActionRunner:
             self.scheduler.cancel(h)
         self.dc_timers.clear()
         self.cancel_holds()
+        self.cancel_runs()
+
+    # ── Step lists ────────────────────────────────────────────────────────────
+
+    def _steps_of(self, idx):
+        """The steps of key idx: its own action first, then its chain."""
+        fn = getattr(self.model, "get_steps", None)
+        if fn is not None:
+            return fn(idx)
+        primary = self.model.get_action_dict(idx)
+        steps = [primary]
+        for step in self.model.get_extra_actions(idx):
+            if isinstance(step, dict) and step.get("type", "none") not in ("none", ""):
+                steps.append(step)
+        return steps
+
+    def _run_options(self, idx):
+        opts = self._model_opt("get_run_options", idx)
+        return opts if isinstance(opts, dict) else dict(key_steps.DEFAULT_RUN)
 
     def fire_chain(self, idx):
-        # Run the primary action, then any chained extras in order (issue #17).
-        # Pass the full action dict so a step can carry a page 'target' — this
-        # is what lets 'also on press' jump to a page (e.g. press the CPU key →
-        # also switch to a per-core page, issue #17).
-        primary = self.model.get_action_dict(idx)
-        self.run_one(primary.get("type", "none"),
-                     primary.get("action", ""), idx, step=primary)
-        for step in self.model.get_extra_actions(idx):
-            st = step.get("type", "none")
-            sa = step.get("action", "")
-            if st and st != "none":
-                self.run_one(st, sa, idx, step=step)
+        """Run the key's own action, then its steps (with their pauses).
+        False when a press was ignored because its list still runs."""
+        get = getattr(self.model, "get_action_dict", None)
+        if get is not None and get(idx).get("type") == "countdown":
+            return True          # its steps run at zero (core/livekeys), not on a press
+        return self.run_steps(idx, idx, self._steps_of(idx), self._run_options(idx))
 
-    def run_one(self, btype, action, idx=0, step=None):
+    def run_steps(self, run_key, idx, steps, opts):
+        """Start a step list of key `idx` under `run_key`. A single step runs
+        as one action (nothing more to do). False when ignored."""
+        if len(steps) == 1:
+            st = steps[0]
+            if st.get("type", "none") not in ("none", ""):
+                self.run_one(st.get("type", "none"), st.get("action", ""), idx, step=st)
+            return True
+        return self.steps.start(run_key, idx, steps, opts) is not None
+
+    def _run_step(self, step, run):
+        """The StepRunner's callback: one step of a list. False: it failed."""
+        return self.run_one(step.get("type", "none"), step.get("action", ""),
+                            run.idx, step=step, run=run)
+
+    def _on_progress(self, run_key, idx, fraction):
+        if self.progress is not None:
+            self.progress(run_key, idx, fraction)
+
+    def _on_failed(self, idx):
+        if self.flash_error is not None:
+            self.flash_error(idx)
+
+    def cancel_run(self, idx):
+        """Stop the step list running for key idx. True when one did."""
+        return self.steps.cancel(idx)
+
+    def cancel_runs(self):
+        """Stop every running step list (a page switch)."""
+        return self.steps.cancel_all()
+
+    def run_one(self, btype, action, idx=0, step=None, run=None):
+        """Run one action. False when it failed at once (the dispatcher said
+        so); `run`, the step list it belongs to, hears of a later failure."""
         # Redefine another key on demand (issue #18). action is JSON:
         #   {"page":P,"key":K,"type":T,"action":A}  (page/key optional → current/idx)
         if btype == "set_key" and action:
             self.scheduler.call_soon(self.set_key, action, idx)
-            return
+            return True
+        # Put a key in a state, or open a menu (4.2): the owner does it.
+        if btype == "set_state":
+            if self.set_state is not None:
+                self.scheduler.call_soon(self.set_state, action, idx)
+            return True
+        if btype == "popup":
+            if self.popup is not None:
+                self.scheduler.call_soon(self.popup, idx)
+            return True
         # Page navigation — target any page id (#30 carousel). Legacy actions
         # with no explicit target fall back to the old idx+1 sub-page.
         if btype == "page":
             target = self.model.page_target(step if step is not None else {}, idx)
             self.scheduler.call_soon(self.switch_page, target, True)
-            return
+            return True
         if btype == "back":
             self.scheduler.call_soon(self.switch_page, 0, True)
-            return
+            return True
         if btype in LIVE_TYPES:
             # A clock or PC info shows and does nothing; a timer, stopwatch
             # or counter changes its state. Not while its feature is off
             # (core/features.py).
             from core import features
             if not features.type_allowed(btype):
-                return
+                return True
             if btype in COUNT_TYPES and self.live_key is not None:
                 self.live_key(idx, "press", btype, action)
             elif btype == "status" and self.status_toggle is not None:
                 self.status_toggle(action)
-            return
+            return True
         # Everything else is the shared dispatcher's (core/actions.py).
         dispatch = getattr(self.env, "dispatch", None)
         if dispatch is not None:
             if btype in FLASH_TYPES and self.flash_error is not None:
-                dispatch(btype, action, on_error=lambda _msg, i=idx: self._net_failed(i))
+                res = dispatch(btype, action,
+                               on_error=lambda _msg, i=idx, r=run: self._net_failed(i, r))
             else:
-                dispatch(btype, action)
-            return
+                res = dispatch(btype, action)
+            return not (isinstance(res, str) and res in key_steps.FAIL_CODES)
         # An env of the 3.x shape, asked method by method.
         # OBS action
         if btype == "obs" and action:
             self.env.run_obs(action)
-            return
+            return True
         # Macro action
         if btype == "macro" and action:
             macro = self.env.load_macro(action)
@@ -544,21 +639,21 @@ class ActionRunner:
                     threading.Thread(
                         target=self.env.execute_macro, args=(macro, stop_ev),
                         daemon=True).start()
-            return
+            return True
         # Keypress / Text action – uses xdotool (X11) or ydotool (Wayland) automatically
         if btype == "keypress" and action:
             threading.Thread(target=self.env.keypress, args=(action,), daemon=True).start()
-            return
+            return True
         if btype == "text" and action:
             threading.Thread(target=self.env.type_text, args=(action,), daemon=True).start()
-            return
+            return True
         # Plugin action types
         handler = self.env.plugin_handler(btype)
         if handler:
             threading.Thread(target=handler, args=(action,), daemon=True).start()
-            return
+            return True
         if btype == "none" or not action:
-            return
+            return True
         # Built-in shell/url/folder/app — dispatch via shared helpers that
         # handle the SUDO_USER / Wayland / X11 environment juggling.
         try:
@@ -568,10 +663,15 @@ class ActionRunner:
                 self.env.run_shell(action)
         except Exception:
             pass
+        return True
 
-    def _net_failed(self, idx):
+    def _net_failed(self, idx, run=None):
         """Called from the thread of a failed request or switch: flash on the
-        scheduler."""
+        scheduler. A step of a list tells its list (which may stop at an
+        error), and the flash comes from there."""
+        if run is not None:
+            self.scheduler.call_soon(self.steps.fail, run)
+            return
         flash = self.flash_error
         if flash is not None:
             self.scheduler.call_soon(flash, idx)
@@ -598,7 +698,7 @@ class ActionRunner:
             return
         tgt = self.model.timeout_target(page)
         if tgt != page:
-            self.switch_page(tgt, False)
+            self.switch_page(tgt, False, "timeout")
 
     def note_keypress(self):
         """Idle-mode timeout restarts its countdown on every keypress (#45)."""

@@ -13,6 +13,8 @@ html { color-scheme: dark; }
 ::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
 ::-webkit-scrollbar-corner { background: transparent; }
 button { cursor: pointer; }
+/* The hidden attribute always wins over a class that sets display (flex, grid): the state list showed while off. */
+[hidden] { display: none !important; }
 a { color: inherit; }
 .h { font-family: var(--font-head); font-style: italic; text-transform: uppercase; letter-spacing: .02em; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -69,12 +71,12 @@ svg { display: block; }
 .iconbtn svg { width: 16px; height: 16px; }
 
 /* home */
-/* Home fits the window without scrolling, with all five devices too: three columns (two rows at
-   most), cards that give up height when the window is low (up to 240 px), and a card's text and
-   picture sized by the card (container units). */
-.home { padding: clamp(20px, 4.5vh, 40px) 40px clamp(12px, 2.5vh, 24px); display: flex; flex-direction: column; height: 100%; overflow: hidden; }
-.devices { display: grid; grid-template-columns: repeat(3, minmax(0, 436px)); grid-auto-rows: minmax(0, 240px); align-content: start;
-  gap: clamp(30px, 5vh, 40px) 22px; padding-bottom: 26px; flex: 1 1 auto; min-height: 0; }
+/* Home: three columns of cards that keep their height (200 to 240 px, by the window's height; a card
+   is never squeezed, its text and picture are sized by the card in container units). What does not
+   fit below them (pinned pads, the banners) is reached by scrolling the page. */
+.home { padding: clamp(20px, 4.5vh, 40px) 40px clamp(12px, 2.5vh, 24px); display: flex; flex-direction: column; height: 100%; overflow-x: hidden; overflow-y: auto; box-sizing: border-box; }
+.devices { display: grid; grid-template-columns: repeat(3, minmax(0, 436px)); grid-auto-rows: clamp(200px, 32vh, 240px); align-content: start;
+  gap: clamp(24px, 5vh, 40px) 22px; padding-bottom: 26px; flex: none; }
 .dev { min-height: 0; container-type: size; background: var(--card); position: relative; border-radius: 3px; }
 .dev::after { content: ""; position: absolute; inset: 0; border-radius: 3px; pointer-events: none;
   background: linear-gradient(160deg, transparent 55%, rgba(0,56,226,.22) 56%, rgba(20,31,58,0) 100%); }
@@ -87,7 +89,7 @@ svg { display: block; }
 .dev .pic.mouse { right: 36px; }
 .dev.off { opacity: .5; }
 .home-empty { color: var(--fg-dim); margin: 8px 0 30px; }
-.banners { margin-top: auto; display: grid; grid-template-columns: repeat(2, 1fr); min-height: clamp(110px, 19vh, 160px); flex: none; }
+.banners { margin-top: auto; flex: none; display: grid; grid-template-columns: repeat(2, 1fr); min-height: clamp(110px, 19vh, 160px); flex: none; }
 .banner { position: relative; padding: clamp(20px, 4.2vh, 36px) 34px; overflow: hidden; display: block; color: #fff; text-decoration: none; }
 .banner .bar { position: absolute; left: 34px; top: clamp(18px, 4vh, 34px); width: 4px; height: 52px; background: #fff; }
 .banner .e { margin-left: 26px; font-size: 15px; opacity: .9; }
@@ -105,9 +107,9 @@ svg { display: block; }
 .devpage { display: grid; grid-template-columns: 118px 300px minmax(0, 1fr); gap: 0 18px; padding: 32px 40px 22px 0; height: 100%; }
 .devpage.nocol { grid-template-columns: 118px minmax(0, 1fr); }
 .rail { display: flex; flex-direction: column; }
-/* A short window (the minimum is 1100 x 700) holds fewer than the 8 items of the Everest Max: the rail scrolls, its bar hidden. */
-.rail { min-height: 0; overflow-y: auto; scrollbar-width: none; }
-.rail::-webkit-scrollbar { display: none; }
+/* A thin scroll bar where the entries do not fit (the settings rail with every feature on has 12): hidden, the
+   last ones (Discord, Downloads) could not be found at the start size. */
+.rail { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .rail a { position: relative; flex: none; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center;
   color: var(--fg-faint); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; text-decoration: none; padding: 0 4px; overflow-wrap: anywhere; }
 .rail a:hover { color: var(--fg-dim); }
@@ -153,12 +155,19 @@ svg { display: block; }
 .row .tile svg { width: 30px; height: 30px; }
 .row .txt { min-width: 0; }
 .row .nm { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .sub { color: var(--fg-faint); font-size: 12px; }
+.row .sub { color: var(--fg-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .badge { display: inline-block; background: var(--beak); color: #1a1000; font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
   padding: 1px 6px; margin-left: 6px; font-family: var(--font-text); font-style: normal; font-weight: 500; vertical-align: 2px; }
 .row .acts { display: flex; flex: none; padding-right: 6px; opacity: 0; }
+/* The buttons lie over the row's right end instead of taking its width (with four of them the page's count wrapped). */
+.col .row .acts { position: absolute; right: 0; top: 0; bottom: 0; align-items: center; padding-left: 14px; background: linear-gradient(90deg, transparent, var(--card-2) 14px); }
 .row:hover .acts, .row:focus-within .acts, .row.on .acts { opacity: 1; }
-.main { display: flex; flex-direction: column; align-items: center; min-width: 0; overflow-y: auto; padding: 0 0 8px 0; }
+/* A row with many buttons (virtual pads: order, pin, window, export, rename, delete) shows them on a line of their own
+   under the name, only for the chosen row: laid over the row they hid the pad's name. */
+.col .row.many { flex-wrap: wrap; }
+.col .row.many .acts { position: static; display: none; width: 100%; justify-content: flex-end; padding: 0 6px 6px 0; background: none; opacity: 1; }
+.col .row.many.on .acts, .col .row.many:focus-within .acts { display: flex; }
+.main { display: flex; flex-direction: column; align-items: center; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 0 8px 0; }
 .status { width: 100%; display: flex; gap: 12px; align-items: center; margin-bottom: 10px; min-height: 34px; flex: none; }
 .chip { display: inline-flex; align-items: center; gap: 8px; background: var(--card); padding: 6px 12px; border-left: 4px solid var(--logo-blue); font-size: 13px; color: var(--fg-dim); }
 .chip.warn { border-left-color: var(--beak); color: var(--fg); }
@@ -175,9 +184,11 @@ svg { display: block; }
 .hs.onphoto .face { inset: -1.5% -1.5% -3% -1.5%; border-radius: 13%; background: #07080b; border-color: transparent; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
 .hs.assigned .face { background: rgba(0,56,226,.85); border-color: transparent; }
 .hs .face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.hs .lbl { position: relative; font-size: 11px; color: #fff; }
+.hs .face { container-type: inline-size; }
+.hs .lbl { position: relative; font-size: 11px; font-size: clamp(8px, 19cqw, 12px); color: #fff; max-width: 94%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs.assigned .face > .lbl:not(.lblicon) { transform: translateY(22%); }
 .hs.haspic .lbl { display: none; }
-.hs .num { position: absolute; left: 10%; top: 6%; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000; opacity: .85; pointer-events: none; }
+.hs .num { position: absolute; left: 10%; top: 6%; font-size: 10px; font-size: clamp(7px, 17cqw, 10px); color: #fff; text-shadow: 0 0 3px #000; opacity: .85; pointer-events: none; }
 .hs:hover .face { border-color: #8a93b2; }
 .hs.sel .face { border: 3px solid #fff; }
 .hs.droptarget .face { outline: 2px dashed var(--logo-blue-hi); outline-offset: 3px; }   /* a key dragged onto this one (swap) */
@@ -195,8 +206,8 @@ svg { display: block; }
 .hs.fsk .face { border-color: var(--beak); }
 .inspector, .panel { margin-top: 24px; width: 100%; background: var(--card); border-radius: 3px; padding: 0 22px 22px; flex: none; }
 .panel { margin-top: 0; }
-.inspector .head, .panel .head { height: 60px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
-.inspector .head .t, .panel .head .t { font-size: 17px; flex: 1; }
+.inspector .head, .panel .head { min-height: 60px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 0; box-sizing: border-box; border-bottom: 1px solid var(--line); }
+.inspector .head .t, .panel .head .t { font-size: 17px; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the buttons wrap under a title that does not fit with them */
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 26px; margin-top: 20px; }
 .grid2 .wide { grid-column: 1 / -1; }
 .lab { display: block; color: var(--fg-faint); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 8px; font-family: var(--font-head); font-style: italic; }
@@ -461,10 +472,10 @@ svg.e60pic { width: 330px; height: auto; }
 @media (max-height: 760px) { .pktools { gap: 6px; margin-top: 6px; } .pktools .btn { height: 30px; padding: 0 10px; font-size: 11px; }
   .pkpanel { margin-bottom: 0; } .pkbri { margin-top: 4px; } .pkpanel .actions { margin-top: 8px; } }
 /* MacroPad keys: M1..M12 in the face, over the drawing and over the photo (which prints them on the keys) */
-.mp .hs .mlab { font-size: 15px; color: rgba(255,255,255,.5); font-family: var(--font-head); font-style: italic; }
-.mp .hs.assigned .mlab { position: absolute; left: 10%; top: 6%; font-size: 11px; color: #fff; opacity: .85; text-shadow: 0 0 3px #000; }
+.mp .hs .mlab { font-size: 15px; font-size: clamp(9px, 30cqw, 15px); color: rgba(255,255,255,.5); font-family: var(--font-head); font-style: italic; }
+.mp .hs.assigned .mlab { position: absolute; left: 10%; top: 6%; font-size: 11px; font-size: clamp(7px, 17cqw, 11px); color: #fff; opacity: .85; text-shadow: 0 0 3px #000; }
 .mp .hs.onphoto.assigned .face { background: #0038e2; }
-.mp .hs .mtext { font-size: 11px; color: #fff; }
+.mp .hs .mtext { position: absolute; left: 4%; right: 4%; bottom: 16%; text-align: center; font-size: 11px; font-size: clamp(8px, 19cqw, 12px); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp .hs.colored .face { border: 1px solid rgba(255,255,255,.25); }
 .mp .hs.colored .mlab { color: #fff; text-shadow: 0 0 3px rgba(0,0,0,.8); }
 .mp .hs.colored .face.lightface .mlab { color: #111; text-shadow: none; }
@@ -478,6 +489,9 @@ svg.e60pic { width: 330px; height: auto; }
 .bdg.inline { top: 10px; right: 22px; }
 .toast.withact { display: flex; align-items: center; gap: 14px; }
 .toast.withact .btn { height: 32px; padding: 0 14px; flex: none; }
+.toast .toastx { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; background: none; border: 0; color: var(--fg-dim); cursor: pointer; }
+.toast .toastx:hover, .toast .toastx:focus-visible { color: var(--fg); }
+.toast .toastx svg { width: 14px; height: 14px; }
 
 /* the image editor (js/image-editor.js), after Base Camp's "Bild auswählen" modal */
 .dialog.ie { width: min(940px, 96vw); }
@@ -592,6 +606,10 @@ svg.e60pic { width: 330px; height: auto; }
 .kbf-stage { width: 100%; display: flex; flex-direction: column; align-items: center; }
 .kbf-modnote { color: var(--fg-faint); font-size: 12px; margin-top: 6px; }
 .rail a[hidden] { display: none; }
+/* At the start size (1280x720) the Everest Max rail has eight entries: at 92px each the last ones fell off the bottom. */
+@media (max-height: 800px) { .rail a { height: 74px; gap: 5px; } .rail a svg { width: 24px; height: 24px; } }
+/* The home page at the start size (720 high): two rows of device cards and the banners fit without scrolling. */
+@media (max-height: 800px) { .devices { grid-auto-rows: 182px; } }
 /* Everest Max: the Display Dial page (em-display.js, dial-picture.js). The picture takes what the
    panel leaves of the width and scales to the page's height; the panel's sections stand in two
    columns so the page needs no scrolling down to 1100x700. */
@@ -666,6 +684,9 @@ svg.e60pic { width: 330px; height: auto; }
 .keytext { position: absolute; left: 3%; right: 3%; text-align: center; line-height: 1.15; overflow: hidden; overflow-wrap: anywhere; pointer-events: none; }
 .keytext.top { top: 3%; } .keytext.bottom { bottom: 3%; } .keytext.center { top: 50%; transform: translateY(-50%); }
 .picrow .thumbcol { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; position: relative; }
+/* The picture buttons wrap among themselves beside the picture: wrapped with it they fell under the "T", one per line. */
+.picrow .picbtns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; align-self: center; min-width: 0; flex: 1 1 0; }
+.picrow:has(> .picbtns), .inspector .picrow:has(> .picbtns) { flex-wrap: nowrap; }
 .btn.tbtn { height: 26px; padding: 0 12px; font-weight: 700; }
 .textpop-host { position: relative; }
 .textpop { position: absolute; z-index: 20; left: 0; top: calc(100% + 6px); width: 300px; padding: 14px; background: var(--card-2, var(--card-3)); border: 1px solid #5d6375;
@@ -684,7 +705,7 @@ svg.e60pic { width: 330px; height: auto; }
   .row { margin: 3px 0; }
   .row .pick { padding-top: 6px; padding-bottom: 6px; }
   .row .tile { width: 44px; height: 44px; }
-  .inspector .head, .panel .head { height: 46px; }
+  .inspector .head, .panel .head { min-height: 46px; }
   .grid2 { gap: 12px 26px; margin-top: 14px; }
   .actions { margin-top: 16px; }
   .kbf-stage .kbf.kbf-everest_max { max-width: 660px !important; }   /* the inline max-width is larger */
@@ -771,7 +792,7 @@ svg.e60pic { width: 330px; height: auto; }
   .row .pick { padding-top: 4px; padding-bottom: 4px; }
   .row .tile { width: 36px; height: 36px; }
   .kbf-stage .kbf.kbf-everest_max { max-width: 470px !important; }
-  .inspector .head, .panel .head { height: 40px; }
+  .inspector .head, .panel .head { min-height: 40px; }
   .grid2 { gap: 8px 26px; margin-top: 6px; }
   .actions { margin-top: 8px; }
   .status { min-height: 28px; margin-bottom: 6px; }
@@ -789,7 +810,6 @@ svg.e60pic { width: 330px; height: auto; }
 @media (max-width: 1000px) { .e60row { grid-template-columns: minmax(0, 1fr); } }
 @media (max-height: 900px) { .kbf-stage .kbf.kbf-everest60, .e60hero .kbf.kbf-everest60 { max-width: 600px !important; } }
 @media (max-height: 760px) { .kbf-stage .kbf.kbf-everest60, .e60hero .kbf.kbf-everest60 { max-width: 430px !important; }
-  .e60ring .help { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .e60hero { margin-bottom: 10px; } }
 
 /* Settings screens in two columns, so they fit the window without scrolling: .cols2 holds panels,
@@ -884,11 +904,12 @@ svg.e60pic { width: 330px; height: auto; }
 
 /* DisplayPad key inspector: apply sits in the head beside "clear key"; in low windows the pad is
    smaller and the page hint and the picture row stand side by side, so the screen fits. */
-.inspector .head .headacts { display: flex; gap: 10px; align-items: center; margin-left: auto; }
+.inspector .head .headacts { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; justify-content: flex-end; margin-left: auto; }
+.inspector .head .headacts .btn, .inspector .head .headacts .cta { white-space: nowrap; }
 .inspector .head .headacts .cta.inline { min-height: 40px; }
 @media (max-height: 900px) {
-  .padbox:not(.em) { width: 420px; }
-  .padbox.photo:not(.em) { width: 450px; }
+  .padbox:not(.em) { width: 500px; }
+  .padbox.photo:not(.em) { width: 530px; }
   .legend { margin-top: 8px; }
   .padfoot { margin-top: 6px; }
   .fsbar .btn.fsbtn { height: 22px; padding: 0 10px; }
@@ -904,11 +925,12 @@ svg.e60pic { width: 330px; height: auto; }
 .inspector .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* After the 900 px block above, so it wins in the lowest windows. */
 @media (max-height: 760px) {
-  .padbox:not(.em) { width: 285px; }
-  .padbox.photo:not(.em) { width: 305px; }
+  .padbox:not(.em) { width: 440px; }
+  .padbox.photo:not(.em) { width: 470px; }
   .devpage .gridhint { display: none; }
   .padfoot { margin-top: 6px; }
-  .padfoot .legend { display: none; }
+  .padfoot .legend { gap: 18px; font-size: 10px; }
+  .padfoot .legend i { width: 14px; height: 14px; margin-right: 6px; vertical-align: -3px; }
   .fsbar .btn.fsbtn { height: 24px; padding: 0 10px; }
 }
 @media (max-height: 900px) { .kbf-legend { margin-top: 10px; padding: 8px 18px; } }
@@ -979,6 +1001,9 @@ svg.e60pic { width: 330px; height: auto; }
 .photohint .photohint-x { border-radius: 0 3px 3px 0; padding: 4px 6px; }
 .photohint .photohint-x svg { width: 10px; height: 10px; }
 .dev .photohint { position: absolute; right: 14px; top: var(--top); }
+/* A narrow card: the hint is just its icon (the title says what it does) and never runs into the eyebrow line. */
+@container (max-width: 400px) { .dev .photohint-go span { display: none; } }
+.dev:has(.photohint) .eyebrow { max-width: calc(100cqw - 58px - 100px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sethint { display: flex; justify-content: center; margin: -6px 0 10px; }
 .sethint:empty { display: none; }
 /* The place a link on another screen sent the eye to (app.js focusPending). */
@@ -1016,8 +1041,11 @@ svg.e60pic { width: 330px; height: auto; }
 .linkbtn { background: none; border: 0; padding: 0; color: var(--logo-blue-hi); font: inherit; cursor: pointer; text-decoration: underline; }
 .linkbtn:hover { color: var(--fg); }
 /* Settings > Application: the autostart switch and, on its line, the way to the classic interface */
-#settings-app-row { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; }
-#settings-app-row .uiswitch { margin-left: auto; white-space: nowrap; height: 32px; padding: 0 14px; flex: none; }
+/* The boxes side by side (each label on one line), the classic view button on a line of its own below them. */
+#settings-app-row { display: flex; align-items: center; gap: 12px 22px; flex-wrap: wrap; }
+#settings-app-row .check span { white-space: nowrap; }
+#settings-app-row .uiswitchrow { flex-basis: 100%; }
+#settings-app-row .uiswitch { white-space: nowrap; height: 32px; padding: 0 14px; }
 
 /* Virtual pads (vp-pads.js): the bar (page, rows, columns, edit), the pad as the phone shows it with
    its tiles as large as the stage allows, and the key inspector under it in edit mode. */
@@ -1090,6 +1118,10 @@ svg.e60pic { width: 330px; height: auto; }
 .neted [hidden] { display: none; }
 .neted .netarea { font-family: ui-monospace, "DejaVu Sans Mono", monospace; resize: vertical; min-height: 4.2em; }
 .neted .inline-row .field { min-width: 0; }
+/* The window card of the DisplayPad: the buttons wrap as whole buttons, the frame rate has its own row. */
+.mirror-btns { flex-wrap: wrap; }
+.mirror-btns .btn { white-space: nowrap; flex: 0 0 auto; }
+.neted .mirror-fps select.field { width: 7rem; flex: none; }
 .neted .nethelp { margin: 0; font-size: .8em; color: var(--fg-dim); line-height: 1.4; }
 /* A status key's own pictures: one row per side, the name and file on the left, the buttons in line. */
 .neted .statuspics { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 8px; align-items: center; }
@@ -1171,7 +1203,8 @@ svg.e60pic { width: 330px; height: auto; }
 /* Quick access (screens/quick.js): a card per plugged-in device with its most used controls. */
 .quick { height: 100%; overflow-y: auto; padding: clamp(20px, 4.5vh, 40px) 40px 40px; }
 .qa-title { font-size: 30px; font-weight: 400; margin: 0 0 22px; }
-.qa-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 436px)); gap: 22px; align-items: start; }
+/* auto-fill counts columns by the larger size: with 436px three cards did not fit 1192px (the start size) and wrapped */
+.qa-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 22px; align-items: start; max-width: 1420px; }
 .qa-card { background: var(--card); border-radius: 3px; padding: 22px 26px 26px; min-width: 0; }
 .qa-head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
 .qa-head .acc { flex: none; width: 4px; height: 28px; background: var(--logo-blue); border-radius: 2px; }
@@ -1248,6 +1281,11 @@ svg.e60pic { width: 330px; height: auto; }
 .sysstate { color: var(--ok); font-size: 12px; }
 .sysstate.bad { color: var(--danger); }
 .help.warn { color: var(--beak); }
+/* The Discord guide: the portal address as a link and the redirect, each with a Copy button. */
+.dcguide .dclink { white-space: nowrap; }
+.dcguide .dclink code { background: var(--card); border-left: 3px solid var(--line); padding: 1px 6px; color: var(--fg); }
+.dcguide .dclink a { color: var(--beak-hi); }
+.dcguide .dccopy { margin-left: 4px; padding: 2px 8px; vertical-align: 1px; }
 .syscmd { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .syscmd code { flex: 1; min-width: 0; background: var(--card); border-left: 3px solid var(--line); padding: 6px 10px;
   font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
@@ -1308,3 +1346,127 @@ svg.e60pic { width: 330px; height: auto; }
 .e60top .preset-row .btn { padding: 4px 10px; font-size: 12px; }
 .e60top .preset-row select.field { height: 30px; min-height: 0; padding-top: 0; padding-bottom: 0; font-size: 12px; flex: 1 1 150px; }
 .e60top .preset-row .btn { height: 30px; padding-top: 0; padding-bottom: 0; }
+
+/* The progress ring on a key: a playing sound or a running step list, one ring (js/sound-ring.js, as drawn on the pad by live.py) */
+.sndring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.sndring .sndtrack { stroke: rgb(60, 60, 60); }
+.sndring .sndarc { stroke: #fff; }
+
+/* Step list and states in the key editor (step-list.js, key-action-form.js). */
+.steplist { display: flex; flex-direction: column; gap: 8px; }
+.steprow { display: grid; grid-template-columns: 140px minmax(120px, 170px) minmax(0, 1fr) auto; gap: 8px; align-items: end;
+  padding: 8px; border-radius: 8px; background: var(--card-2); }
+.steprow[draggable="true"] { cursor: grab; }
+/* A step or a state is a card of the same grey as a field: a field in it vanished (only its blue edge showed). */
+.steprow .field, .staterow .field { background-color: var(--card); }
+.steprow label, .steprow .lbl { white-space: nowrap; }
+.stepbtns { display: flex; gap: 4px; }
+.runopts { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.statelist { display: flex; flex-direction: column; gap: 10px; }
+.staterow { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; background: var(--card-2); }
+@media (max-width: 700px) { .steprow { grid-template-columns: 1fr 1fr; } .stepbtns { grid-column: 1 / -1; } }
+
+/* A pop-up menu is open (pad-grid.js menuKeys): a key without an item is dark, the menu key an X in a ring. */
+.tile.dark { background: #000; box-shadow: none; }
+.tile.dark:hover { box-shadow: none; }
+.tile.menuclose { background: #0c0e14; box-shadow: inset 0 0 0 3px var(--accent, #4aa3ff); }
+.tile.menuclose .face::before, .tile.menuclose .face::after { content: ""; position: absolute; left: 50%; top: 50%; width: 46%; height: 7%;
+  min-height: 2px; background: #fff; border-radius: 2px; }
+.tile.menuclose .face::before { transform: translate(-50%, -50%) rotate(45deg); }
+.tile.menuclose .face::after { transform: translate(-50%, -50%) rotate(-45deg); }
+
+/* The items editor of a menu key (key-menu-form.js). */
+.menuform { display: flex; flex-direction: column; gap: 8px; }
+.menuitems { display: flex; flex-direction: column; gap: 10px; }
+.menuitem .inline-row { align-items: center; }
+.menusteps summary { cursor: pointer; padding: 4px 0; }
+
+/* The DisplayPad key preview while a pop-up menu is open on the page (dp-keys.js). */
+.hs.dark .face { background: #000; }
+.hs.dark .face img, .hs.dark .face .lbl { visibility: hidden; }
+.hs.menuclose .face::before, .hs.menuclose .face::after { content: ""; position: absolute; left: 50%; top: 50%; width: 46%; height: 7%;
+  min-height: 2px; background: #fff; border-radius: 2px; }
+.hs.menuclose .face::before { transform: translate(-50%, -50%) rotate(45deg); }
+.hs.menuclose .face::after { transform: translate(-50%, -50%) rotate(-45deg); }
+
+/* The pinned cards of the home page (pin-cards.js): a row of live key grids under the devices. */
+.pincards { display: grid; grid-template-columns: repeat(3, minmax(0, 436px)); gap: 22px; margin: 0 0 26px; align-items: start; flex: none; }
+.pincards[hidden] { display: none; }
+.pincard { background: var(--card); border-radius: 3px; padding: 12px 14px 14px; min-width: 0; position: relative; }
+.pincard.dragging { opacity: .5; }
+.pincard.over { box-shadow: 0 0 0 2px var(--beak); }
+.row.dragging { opacity: .5; }
+.row.over { box-shadow: 0 0 0 2px var(--beak); }
+.pincard .pchead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.pincard .pctxt { display: grid; min-width: 0; }
+.pincard .pceyebrow { color: var(--fg-dim); font-size: 12px; }
+.pincard .pctitle { color: var(--fg); font-size: 18px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pincard a.pctitle:hover { text-decoration: underline; }
+.pincard .pctools { display: flex; gap: 2px; flex: none; }
+.pincard .pchandle { cursor: grab; }
+.pincard .pcbody { position: relative; }
+.pincard .padgrid { --gap: 4px; --tile: 96px; display: grid; gap: var(--gap); grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: auto;
+  max-width: calc(var(--cols) * var(--tile) + (var(--cols) - 1) * var(--gap)); }
+.pincard .tile { aspect-ratio: 1; }
+.pincard .tile { position: relative; min-width: 0; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--card-2); cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--line); transition: transform .08s ease-out, box-shadow .08s ease-out; -webkit-user-select: none; user-select: none; }
+.pincard .tile.empty { background: var(--card); box-shadow: inset 0 0 0 1px #2a2e3a; }
+.pincard .tile:hover { box-shadow: inset 0 0 0 1px #8a93b2; }
+.pincard .tile .face { position: absolute; inset: 0; display: block; container-type: inline-size; }
+.pincard .tile img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.pincard .tile.down { transform: scale(.93); box-shadow: inset 0 0 0 2px var(--beak); }
+.pincard .tile.hit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: rgba(253, 157, 2, .22); box-shadow: inset 0 0 0 3px var(--beak-hi); animation: vptilehit .38s ease-out forwards; }
+.pincard .tile.err::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: rgba(214, 40, 40, .55); box-shadow: inset 0 0 0 3px #ff4d4d; animation: vptileerr .8s ease-out forwards; }
+.pincard.notonpad .padgrid { opacity: .55; }
+.pincard.absent .padgrid { opacity: .3; filter: grayscale(1); }
+.pincard .pcshow { position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; max-width: 90%; z-index: 2; }
+.pincard .pcnote { margin: 8px 0 0; color: var(--fg-dim); font-size: 13px; }
+.iconbtn[aria-pressed="true"].on { color: var(--beak-hi); }
+
+/* the key designer (js/key-designer.js) */
+.dialog.kd { width: min(900px, 96vw); max-height: 94vh; display: flex; flex-direction: column; box-sizing: border-box; }
+.dialog.kd .head { flex: none; }
+.dialog.kd .actions { flex: none; }
+.kd-body { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 24px; align-items: start; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.kd-left { display: grid; gap: 8px; justify-items: center; }
+.kd-prev { width: 204px; height: 204px; background: #000; image-rendering: auto; }
+.kd-prev.round { border-radius: 12%; }
+.kd-msg { min-height: 1.2em; text-align: center; }
+.kd-right { min-width: 0; }
+.kd-panel { min-height: calc(min(34vh, 280px) + 100px); }
+.kd-grid .empty { grid-column: 1 / -1; }
+.kd-tabs { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.kd-tab.on { border-color: var(--beak-hi); color: var(--beak-hi); }
+.kd-panel[hidden], .kd-second[hidden], .kd-more[hidden] { display: none; }
+.kd-panel .inline-row { margin-bottom: 8px; }
+.kd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; height: min(34vh, 280px); align-content: start; overflow-y: auto; padding: 2px; }
+.kd-cell { padding: 4px; aspect-ratio: 1; background: #20232c; border: 2px solid transparent; border-radius: 8px; cursor: pointer; }
+.kd-cell img { width: 100%; height: 100%; display: block; }
+.kd-cell:hover { background: #2a2e3a; }
+.kd-cell.on { border-color: var(--beak-hi); }
+.kd-cell:focus-visible, .kd-emoji:focus-visible, .kd-idea:focus-visible { outline: 2px solid var(--beak-hi); }
+.kd-emojis { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.kd-emoji { width: 40px; height: 40px; font-size: 22px; line-height: 1; padding: 0; background: #20232c; border: 0; border-radius: 8px; cursor: pointer; }
+.kd-ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.kd-idea { display: grid; justify-items: center; gap: 4px; padding: 8px; background: #20232c; border: 0; border-radius: 8px; color: inherit; cursor: pointer; }
+.kd-idea img { width: 72px; height: 72px; }
+.kd-form { margin-top: 14px; display: grid; gap: 8px; }
+.kd-field { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; align-items: center; }
+.kd-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.kd-second { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.kd-lab { color: var(--fg-dim); font-size: 13px; }
+.kd-rangebox { display: inline-flex; gap: 8px; align-items: center; }
+.kd-range { width: 150px; }
+.kd-val { min-width: 2.5em; color: var(--fg-dim); font-size: 13px; }
+.ie-designrow { margin-top: 10px; }
+@media (max-width: 760px) { .kd-body { grid-template-columns: minmax(0, 1fr); } .kd-right { overflow: visible; } .kd-field { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.kd-ctl .field { width: auto; flex: 1 1 140px; min-width: 0; }
+/* The window-on-the-pad card (js/mirror-card.js): the picture a region is dragged on */
+.mirror-pick { display: grid; gap: 8px; min-width: 0; }
+.mirror-stage { position: relative; display: block; width: 100%; max-width: 640px; background: #000; border-radius: 4px; touch-action: none; cursor: crosshair; user-select: none; overflow: hidden; }
+.mirror-img { display: block; width: 100%; height: auto; min-height: 120px; pointer-events: none; }
+.mirror-box { position: absolute; border: 2px dashed var(--beak); background: rgba(255, 255, 255, .08); cursor: move; box-sizing: border-box; }
+.mirror-box[hidden] { display: none; }
+.mirror-grip { position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; background: var(--beak); cursor: nwse-resize; }
