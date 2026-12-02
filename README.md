@@ -203,7 +203,7 @@ machine, the classic one starts by itself and says why. See [First start and the
 
 The Windows version (Windows 10 and 11, 64 bit) is the same app, called **Alpenglow** there.
 
-1. Download `Alpenglow-<version>-setup.exe` from the **[latest release](../../releases/latest)** and start it. It installs for your user only, no administrator rights needed.
+1. Download `Alpenglow-<version>-setup.exe` from the newest release on the **[releases page](../../releases)** that has it (a fix for Windows only comes as a release of its own) and start it. It installs for your user only, no administrator rights needed.
 2. Windows SmartScreen may say "Windows protected your PC", because the setup is not signed. Click **More info**, then **Run anyway**.
 3. Mountain's own Base Camp must not run at the same time (both would drive the devices). Alpenglow shows it under **Settings > System**: **Stop Mountain's Base Camp** stops its service and sets it to manual start (Windows asks for administrator rights once); **Give Mountain's Base Camp back** undoes that.
 
