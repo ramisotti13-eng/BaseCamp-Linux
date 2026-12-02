@@ -1801,8 +1801,9 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `snd_mode_restart` | Start from the beginning | Von vorn beginnen |
 | `snd_to_mic` | Also into the microphone | Auch ins Mikrofon |
 | `snd_mic_off_hint` | Switch on "Sound keys into the microphone" under Settings > Features. | Schalte "Sound-Tasten ins Mikrofon" unter Einstellungen > Funktionen ein. |
-| `snd_mic_windows_hint` | Needs the free VB-Audio Virtual Cable ("CABLE Input"). Alpenglow does not install it. | Braucht das kostenlose VB-Audio Virtual Cable ("CABLE Input"). Alpenglow installiert es nicht. |
+| `snd_mic_windows_hint` | Needs the free VB-Audio Virtual Cable ("CABLE Input", from vb-audio.com/Cable). Alpenglow does not install it. | Braucht das kostenlose VB-Audio Virtual Cable ("CABLE Input", von vb-audio.com/Cable). Alpenglow installiert es nicht. |
 | `snd_mic_wav_only` | On Windows only WAV files go into the cable. | Unter Windows gehen nur WAV-Dateien ins Kabel. |
+| `snd_mic_windows_use` | In Discord, OBS or the game, pick "CABLE Output" as the microphone. For your own voice too: Control Panel > Sound > Recording, your microphone > Properties > Listen, tick "Listen to this device" and pick "CABLE Input". The key's volume does not apply in the cable. | In Discord, OBS oder im Spiel "CABLE Output" als Mikrofon wählen. Damit auch deine Stimme mitkommt: Systemsteuerung > Sound > Aufnahme, dein Mikrofon > Eigenschaften > Abhören, "Dieses Gerät als Wiedergabequelle verwenden" anhaken und "CABLE Input" wählen. Die Lautstärke der Taste gilt im Kabel nicht. |
 | `sk_title` | Sound keys | Sound-Tasten |
 | `sk_mic` | Your microphone | Dein Mikrofon |
 | `sk_mic_default` | System default | Systemstandard |

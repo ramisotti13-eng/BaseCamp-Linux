@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.2.1] - 2026-12-02
+
+Alpenglow for Windows: sound keys with WAV files play, and the way into Discord is explained. On Linux nothing changes.
+
+Fixes:
+
+- Windows: a sound key with a WAV file did not play ("cannot play ...: unknown command"). Windows' waveaudio player knows no volume command; WAV files now play through the same player as MP3, with their volume. The way into the VB-Audio cable is unchanged.
+- Windows: how sound keys reach Discord through the VB-Audio Virtual Cable is now explained, in the README and under "Also into the microphone" in the key form: where to get the cable, "CABLE Output" as the microphone, and how your own voice goes along ("Listen to this device" on "CABLE Input").
+
 ## [4.2.0] - 2026-12-02
 
 Keys that do more, on Linux and Windows.

@@ -37,7 +37,7 @@ All screenshots in this README come from the demo mode (`--demo`): made-up devic
 - **Menus on the pad.** A key opens up to 11 items on the keys around it, for example your media keys or OBS scenes. See [Steps, states and menus](#steps-states-and-menus).
 - **Steps with pauses and keys with several states.** A key runs a list of steps one after the other, or moves through 2 to 8 states, each with its own action and picture.
 - **Key designer.** Draw a key picture from about 5500 symbols, an emoji, a background and a text. See [Key designer](#key-designer).
-- **Sound keys.** Play a sound from a key, and on Linux also into a microphone for Discord, games or OBS. See [Sound keys](#sound-keys).
+- **Sound keys.** Play a sound from a key, also into a microphone for Discord, games or OBS (on Windows through the free VB-Audio Virtual Cable). See [Sound keys](#sound-keys).
 - **Weather, calendar and countdown keys.** See [Weather, calendar and countdown](#weather-calendar-and-countdown).
 - **Notifications on the pad.** A desktop notification makes a key flash, shows the app's icon or opens a page.
 - **Window keys** (next monitor, maximise, snap, screenshot) and **a window on the DisplayPad**.
@@ -427,7 +427,14 @@ Keypress and Text work on X11 and Wayland (the app uses `xdotool` or `ydotool`).
 
 A key of the type **Sound** plays a sound file (WAV, OGG, Opus, FLAC, MP3; on Windows WAV and MP3; up to 20 MB) at the volume you set. On a press it plays again, stops on the second press, or starts from the beginning. A ring runs round the key while it plays, and a **Stop sounds** key stops one sound or all of them. Sound keys work on the DisplayPad, virtual pads and the phone; new files are added on the PC.
 
-**Into the microphone.** On Linux, switch on "Sound keys into the microphone" under Settings > Features: a microphone called "BaseCamp Linux Microphone" then carries your own microphone and the sounds. Under Settings > General > Sound keys you choose which microphone that is (for example your headset instead of the system default). The choice is remembered by the microphone's name: a headset that was unplugged is taken again at the next start, or at once when you pick it again there. Pick it once in Discord, the game or OBS, and tick "Also into the microphone" on the keys that should go there. On Windows the sounds go into the free VB-Audio Virtual Cable ("CABLE Input") if it is installed (WAV files only); BaseCamp does not install it.
+**Into the microphone.** On Linux, switch on "Sound keys into the microphone" under Settings > Features: a microphone called "BaseCamp Linux Microphone" then carries your own microphone and the sounds. Under Settings > General > Sound keys you choose which microphone that is (for example your headset instead of the system default). The choice is remembered by the microphone's name: a headset that was unplugged is taken again at the next start, or at once when you pick it again there. Pick it once in Discord, the game or OBS, and tick "Also into the microphone" on the keys that should go there.
+
+**Into the microphone on Windows.** Alpenglow has no microphone of its own there; the sounds go into the free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/), which Alpenglow does not install:
+
+1. Install the VB-Audio Virtual Cable. Windows then has a playback device "CABLE Input" and a recording device "CABLE Output". Alpenglow finds the cable by itself.
+2. Tick "Also into the microphone" on the keys that should go there. Only WAV files go into the cable, and the key's volume does not apply there (set the level on "CABLE Input" in the Windows sound settings).
+3. In Discord, OBS or the game, pick **CABLE Output** as the microphone.
+4. So that your own voice goes along too: Control Panel > Sound > Recording, select your microphone > Properties > Listen, tick **Listen to this device** and pick **CABLE Input** under "Playback through this device". Without this step the others hear only the sounds.
 
 ### Weather, calendar and countdown
 

@@ -84,9 +84,10 @@ def open_commands(path, alias, volume, device=None):
             raise SoundPlayError("bad_format", "only WAV files go into the cable")
         return ['open "%s" type waveaudio alias %s' % (path, alias),
                 "set %s output %d" % (alias, int(device)), "play %s" % alias]
-    kind = "mpegvideo" if ext == ".mp3" else "waveaudio"
+    # WAV goes through mpegvideo too: MCI's waveaudio device knows no "setaudio"
+    # (MCI error 261, "unknown command"), so every WAV key failed there.
     vol = max(0, min(1000, int(round(max(0, min(100, int(volume))) * 10))))
-    return ['open "%s" type %s alias %s' % (path, kind, alias),
+    return ['open "%s" type mpegvideo alias %s' % (path, alias),
             "set %s time format milliseconds" % alias,
             "setaudio %s volume to %d" % (alias, vol), "play %s" % alias]
 

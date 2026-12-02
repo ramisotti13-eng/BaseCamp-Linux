@@ -734,6 +734,7 @@ export function soundEditor(value, onInput, labelId, opts = {}) {
     if (state && !m.available) { why = t(onWindows ? "snd_mic_windows_hint" : "snd_mic_off_hint"); locked = true; }
     else if (state && !m.on) { why = t("snd_mic_off_hint"); locked = true; }
     else if (state && m.cable && file && !isWav()) why = t("snd_mic_wav_only");
+    else if (state && m.cable && !bc.remote) why = t("snd_mic_windows_use");   // how the cable reaches Discord
     else if (state && m.on && !onWindows && !bc.remote) why = t("snd_mic_choose_hint");
     mic.disabled = locked;
     micNote.textContent = why;
