@@ -352,6 +352,8 @@ def _upload_icon_image(dev, button_idx, img_bytes):
             if next_offset >= target:
                 break
         # if fb: don't advance next_offset, retry same chunk next iteration
+    else:
+        raise RuntimeError(f"Numpad image upload incomplete ({next_offset}/{target} bytes acknowledged)")
 
     # Wait for display update signal on interrupt endpoint (max 4s)
     dev.write(EP_OUT, P.keepalive_packet())
@@ -398,25 +400,57 @@ def _upload_main_display_image(dev, img_bytes, activate=False):
     else:
         raise RuntimeError("Main display descriptor never became ready (fa)")
     print("PROGRESS:10", flush=True)
+    _stream_dial_image(dev, img_bytes, 0)
 
-    # Stream chunks: fb = busy (retry same chunk), fa = committed (advance)
-    target = MAIN_IMG_SIZE
-    next_offset = 0
-    fa_count = 0
+
+def _stream_dial_image(dev, img_bytes, next_offset):
+    """Send image blocks starting at the last acknowledged byte position."""
+    target = len(img_bytes)
+    checksum = P.image_checksum(img_bytes)
+    final_attempts = 0
+    write_timeouts = 0
+
+    # A 10 fa reply can still contain the previous chunk's position.
+    # Follow the 24-bit write position rather than counting these replies.
     for _ in range(4000):
-        chunk = img_bytes[next_offset:next_offset + P.CHUNK]
-        _ctrl_set_report(dev, chunk)
-        time.sleep(0.030)
-        r = _ctrl_get_report(dev)
-        if P.committed(r):
-            fa_count += 1
-            next_offset = fa_count * P.CHUNK
-            pct = 10 + int(next_offset * 90 / target)
-            print(f"PROGRESS:{pct}", flush=True)
-            if next_offset >= target:
+        end = next_offset + P.CHUNK
+        final = end == target
+        if final:
+            if final_attempts >= 50:
                 break
-        # fb: retry same chunk (don't advance)
+            final_attempts += 1
+        try:
+            _ctrl_set_report(dev, img_bytes[next_offset:end])
+            write_timeouts = 0
+        except usb.core.USBTimeoutError:
+            # The write may have reached the keyboard. Read its status before
+            # deciding whether to advance or retry the same block.
+            write_timeouts += 1
+        time.sleep(0.610 if final else 0.030)
+        for attempt in range(3):
+            try:
+                reply = _ctrl_get_report(dev)
+                break
+            except usb.core.USBTimeoutError as exc:
+                if attempt == 2:
+                    raise RuntimeError(
+                        f"Dial USB status timed out at byte {next_offset} of {target}"
+                    ) from exc
+        if write_timeouts and reply[:3] != b"\xaa\x55\x10":
+            raise RuntimeError(f"Dial no longer reports an image transfer at byte {next_offset}")
 
+        if not P.dial_chunk_committed(reply, next_offset, end, target, checksum):
+            if write_timeouts >= 3:
+                raise RuntimeError(f"Dial USB writes timed out repeatedly at byte {next_offset}")
+            continue
+        next_offset = end
+        write_timeouts = 0
+        pct = 10 + next_offset * 90 // target
+        print(f"PROGRESS:{pct}", flush=True)
+        if final:
+            return
+
+    raise RuntimeError(f"Dial image upload incomplete ({next_offset}/{target} bytes acknowledged)")
 
 
 def _read_action(dev, button_idx):

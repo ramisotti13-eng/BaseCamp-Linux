@@ -604,7 +604,31 @@ def committed(report):
 
 def committed_offset(report):
     """The offset the keyboard wants next, from a `10 fa` reply."""
-    return int.from_bytes(report[4:6], "little")
+    return int.from_bytes(report[4:7], "little")
+
+
+def dial_chunk_committed(report, offset, end, size, checksum):
+    """Check the acknowledged write position or the dial's final status."""
+    if len(report) < 10 or report[:3] != b"\xaa\x55\x10":
+        return False
+
+    status = report[3]
+    final = end == size
+    if status == 0xfb or (final and status == 0xfe):
+        return False
+    if final and status == 0xfc:
+        return True
+    if not committed(report):
+        raise RuntimeError(f"Dial rejected image data at byte {offset} (status {status:02x})")
+
+    position = committed_offset(report)
+    if position <= offset:
+        return False  # The last acknowledged position is still latched.
+    if position != end:
+        raise RuntimeError(f"Dial acknowledged byte {position}, expected {end}")
+    if final and (int.from_bytes(report[7:9], "little") != checksum or report[9] != 0xfa):
+        raise RuntimeError("Dial could not verify the finished image")
+    return True
 
 
 def display_updated(report):
