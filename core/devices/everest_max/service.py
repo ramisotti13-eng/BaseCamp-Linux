@@ -265,6 +265,9 @@ class EverestMaxService(PresetCommands, Service):
             "set_dock_button": self._cmd_set_dock_button,
             "upload_dbutton": self._cmd_upload_dbutton,
             "rgb_settings": self.rgb_settings,
+            # {lighting}: "custom" when the keyboard shows the per-key picture
+            # (the RGB page opens Custom then), else "effect".
+            "lighting_mode": lambda: {"lighting": self._lighting},
             "apply_rgb": self._cmd_apply_rgb,
             "apply_per_key": self._cmd_apply_per_key,
             "effects": lambda: {"effects": [P.effect_info(e) for e in P.RGB_EFFECT_IDS]},
