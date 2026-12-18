@@ -453,6 +453,14 @@ export async function mount(el) {
       changed();
     } }, icon("refresh"), t("em_ind_reset"));
 
+    // ── Apply: sends the picture and saves it into the custom slot at once. ──
+    const applyBtn = h("button", { class: "cta inline", type: "button", id: "ind-apply", onclick: () => {
+      gen++;
+      unsaved = true;
+      save();
+      toast(t("em_rgb_sending"), "ok");
+    } }, t("em_apply"));
+
     const tip = t("em_pk_fx_tip");
     const panel = h("section", { class: "panel indpanel" },
       h("div", { class: "head" }, h("span", { class: "acc" }), h("h2", { class: "t h", style: "margin:0;font-weight:400;flex:none" }, t("em_fx_custom")),
@@ -462,7 +470,8 @@ export async function mount(el) {
         h("div", { class: "indcol" }, h("div", null, h("label", { class: "lab", for: "ind-fx" }, t("em_effect_title")), fxSel), motion),
         types,
         h("div", { class: "indcol" }, h("span", { class: "lab" }, t("em_brightness")), dispBox,
-          h("div", null, h("label", { class: "lab sub", for: "ind-bri" }, t("em_ind_backlight")), sunRow(bri)))));
+          h("div", null, h("label", { class: "lab sub", for: "ind-bri" }, t("em_ind_backlight")), sunRow(bri)))),
+      h("div", { class: "actions" }, applyBtn));
 
     // ── Vorlage: a preset is colours only (and its ring, when it has one), so every key becomes static and the change is written like a stroke ──
     const presets = presetRow({
@@ -529,14 +538,15 @@ export async function mount(el) {
     else if (p.kind === "rgb") toast(t("em_rgb_done"), "ok");
   });
   renderList();
-  const [er, sr, ki, pics] = await Promise.all([bc.call("everest_max.effects"), bc.call("everest_max.rgb_settings"), loadKeyboardInfo(), bc.call("everest_max.pictures")]);
+  const [er, sr, ki, pics, lm] = await Promise.all([bc.call("everest_max.effects"), bc.call("everest_max.rgb_settings"), loadKeyboardInfo(), bc.call("everest_max.pictures"), bc.call("everest_max.lighting_mode")]);
   if (!scope.alive) return;
   S.layout = ki.layout; S.modules = ki.modules;
   if (pics.ok && Array.isArray(pics.dbuttons)) S.pics = pics.dbuttons;
   if (er.ok) for (const e of er.effects) S.effects.set(e.id, e);
   if (sr.ok) {
     const f = familyOf(sr.effect);
-    const saved = { family: f.id, variant: f.variants.includes(sr.effect) ? sr.effect : f.variants[0] };
+    // Custom when the keyboard shows the per-key picture; the effect stays the one to come back to.
+    const saved = { family: lm.ok && lm.lighting === "custom" ? "custom" : f.id, variant: f.variants.includes(sr.effect) ? sr.effect : f.variants[0] };
     // An effect clicked while these were on their way stays chosen.
     S.d = { ...S.d, ...(S.touched ? {} : saved),
       speed: sr.speed, brightness: sr.brightness, color1: hex(sr.color1), color2: hex(sr.color2), direction: sr.direction_label || "" };
