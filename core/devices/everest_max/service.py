@@ -182,6 +182,7 @@ class EverestMaxService(PresetCommands, Service):
         self._lighting = self._read_lighting()
         self._profile_pending = None    # {"state", "mode", "style"} or None
         self._session_dim = False       # dimmed by session_lighting; any lighting command clears it
+        self._replay = None             # the saved effect's send after a plug-in, or None
         self._live_since = None         # a live write (lighting_effects) is on its way since
 
         # The live LED stream (ledstream.py): frames go into the stdin of the
@@ -218,6 +219,8 @@ class EverestMaxService(PresetCommands, Service):
             self._unsub_macros()
             self._unsub_macros = None
         self._stop_trigger()
+        self.app.scheduler.cancel(self._replay)
+        self._replay = None
         # A live LED stream leaves the keyboard on its last frame: put the
         # saved lighting back before closing (bounded wait).
         if self._stream is not None:
@@ -267,6 +270,8 @@ class EverestMaxService(PresetCommands, Service):
             "rgb_settings": self.rgb_settings,
             "apply_rgb": self._cmd_apply_rgb,
             "apply_per_key": self._cmd_apply_per_key,
+            "replay_effect": self.replay_effect,
+            "set_replay_effect": self._cmd_set_replay_effect,
             "effects": lambda: {"effects": [P.effect_info(e) for e in P.RGB_EFFECT_IDS]},
             "layout": self._cmd_layout,
             "keyboard_layout": self._cmd_keyboard_layout,
@@ -1106,6 +1111,33 @@ class EverestMaxService(PresetCommands, Service):
                          ok=r.ok, error=r.error, effect=eid)
             return {"ok": r.ok, "error": r.error}
         return self._submit("rgb", run, info={"effect": eid})
+
+    # ── The saved effect after a plug-in ────────────────────────────────────
+    # When the keyboard appears and the setting is on (file everest_max_replay,
+    # "0" = off, missing = on), the saved effect is sent live after
+    # REPLAY_DELAY_MS. Custom is not sent.
+    REPLAY_FILE = "everest_max_replay"
+    REPLAY_DELAY_MS = 3000
+
+    def replay_effect(self):
+        """{enabled}: whether the saved effect is sent when the keyboard appears."""
+        path = os.path.join(_cfg().CONFIG_DIR, self.REPLAY_FILE)
+        return {"enabled": _read_text(path, "1") != "0"}
+
+    def _cmd_set_replay_effect(self, enabled):
+        if not isinstance(enabled, bool):
+            raise CommandError("enabled must be true or false")
+        with open(os.path.join(_cfg().CONFIG_DIR, self.REPLAY_FILE), "w") as f:
+            f.write("1" if enabled else "0")
+        r = self.replay_effect()
+        self.publish("replay_effect", **r)
+        return r
+
+    def _replay_saved(self):
+        self._replay = None
+        if (self._present and self._lighting == "effect" and self.replay_effect()["enabled"]
+                and self._live_refusal() is None):
+            self.live_restore()
 
     # ── Session lighting (core/session_lighting.py) ──────────────────────────
     def session_dim(self, percent):
@@ -2433,7 +2465,8 @@ class EverestMaxService(PresetCommands, Service):
     # Presence (core/devices/registry.wire_presence).
     def set_present(self, present):
         """The keyboard was plugged in (or the application started with it)
-        or unplugged: the bindings are written again, the trigger follows."""
+        or unplugged: the bindings are written again, the saved effect is
+        replayed after REPLAY_DELAY_MS, the trigger follows."""
         present = bool(present)
         if present == self._present:
             return
@@ -2445,6 +2478,8 @@ class EverestMaxService(PresetCommands, Service):
             # No frames to a missing keyboard. The marker stays: the saved
             # lighting is put back when it is plugged in again.
             self._stream_end("unplugged", restore=False)
+            self.app.scheduler.cancel(self._replay)
+            self._replay = None
         if present:
             self._sync_macro_bindings()
             keys = self._keymap()["keys"]
@@ -2455,10 +2490,16 @@ class EverestMaxService(PresetCommands, Service):
             pending, self._profile_pending = self._profile_pending, None
             if pending:             # a profile was switched while it was unplugged
                 self._profile_write(pending["state"], pending["mode"], pending["style"])
-            elif not self._save_unsaved() and self._stream_marked():
-                # A stream ended without its restore (the app or the stream
-                # process died, or it was unplugged): the saved lighting, live.
-                self.live_restore()
+            elif not self._save_unsaved():
+                if self._stream_marked():
+                    # A stream ended without its restore (the app or the stream
+                    # process died, or it was unplugged): the saved lighting, live.
+                    self.live_restore()
+                else:
+                    # The saved effect, after REPLAY_DELAY_MS.
+                    self.app.scheduler.cancel(self._replay)
+                    self._replay = self.app.scheduler.call_later(
+                        self.REPLAY_DELAY_MS, self._replay_saved)
         self._update_trigger()
 
     # The software trigger (keytrigger.py).

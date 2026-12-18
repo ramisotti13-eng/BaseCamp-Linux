@@ -2204,3 +2204,7 @@ Existing keys reused (already in `lang/*.json`): `dp_fullscreen`, `dp_pick_fulls
 | `prof_steam_filter` | Search games | Spiele suchen |
 | `prof_steam_game_n` | Steam game {id} | Steam-Spiel {id} |
 | `prof_steam_rule` | Steam game: {name} | Steam-Spiel: {name} |
+| `em_set_replay` | Lighting at start | Beleuchtung beim Start |
+| `em_set_replay_help` | The keyboard keeps Custom in its own memory, but it forgets an effect when it loses power. With this on, the last effect is sent again when the app starts and when the keyboard is plugged in. | Die Tastatur behält Custom in ihrem eigenen Speicher, vergisst aber einen Effekt, wenn sie keinen Strom hat. Ist dies an, wird der letzte Effekt beim Start der App und beim Einstecken der Tastatur erneut gesendet. |
+| `em_replay_on` | Send the last effect again at start | Letzten Effekt beim Start erneut senden |
+| `em_rgb_flash_note` | Saved in device memory | Im Gerätespeicher gespeichert |

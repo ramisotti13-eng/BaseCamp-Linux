@@ -138,9 +138,9 @@ MENU = frozenset(
              "dock_settings effects "
              "get_buttons get_dock_buttons job key_functions keybindings keyboard_layout "
              "layout meters modules per_key pictures presets preview_per_key reset_buttons_flash "
-             "reset_dial rgb_settings set_board_settings set_button set_clock_format "
+             "replay_effect reset_dial rgb_settings set_board_settings set_button set_clock_format "
              "set_dkey_text set_dock_button set_dock_settings set_keybinding "
-             "set_keyboard_layout set_main_mode set_modules_setting set_style "
+             "set_keyboard_layout set_main_mode set_modules_setting set_replay_effect set_style "
              "save_preset start_monitor status stop_monitor sync_time toggle_monitor "
              "upload_dbutton "
              "upload_main_image versions")
@@ -249,7 +249,7 @@ READS = frozenset(
              "presets side_ring status")
     + _names("everest_max.", "board_settings dock_settings effects get_buttons "
              "get_dock_buttons job key_functions keybindings keyboard_layout layout "
-             "meters modules per_key pictures presets rgb_settings status versions")
+             "meters modules per_key pictures presets replay_effect rgb_settings status versions")
     + _names("macropad.", "actions lighting status")
     + _names("macros.", "find_assignments get key_choices key_from_dom list recordings "
              "running step_types tools")

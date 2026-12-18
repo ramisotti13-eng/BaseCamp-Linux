@@ -1,7 +1,7 @@
 // Everest Max, Einstellungen, laid out like Base Camp's page: the keyboard's picture with the firmware card on the
-// left; on the right Game mode (four key combinations to switch off), the indicator LEDs and the keyboard layout,
-// then our own extras (time sync, clearing the D-key actions, numpad and dock modules) and the three buttons at the
-// bottom. Nothing is applied by a button: a change goes to the keyboard 300 ms after the last one.
+// left; on the right Game mode (four key combinations to switch off), the indicator LEDs, the lighting at start and
+// the keyboard layout, then our own extras (time sync, clearing the D-key actions, numpad and dock modules) and the
+// three buttons at the bottom. Nothing is applied by a button: a change goes to the keyboard 300 ms after the last one.
 import bc from "../bridge.js";
 import { t } from "../i18n.js";
 import * as devices from "../devices.js";
@@ -103,6 +103,20 @@ export async function mount(el) {
   const ledPanel = h("div", { class: "panel" }, panelHead(t("em_set_leds"), t("em_set_leds_help")),
     h("div", { class: "checks" }, h("label", { class: "check" }, ledBox, h("span", null, t("em_leds_on")))), boardNote);
 
+  // ── Lighting at start: the app's setting (everest_max.replay_effect) ──────────────────────────────────────────
+  const replayBox = h("input", { type: "checkbox", id: "replay-effect" });
+  const paintReplay = (r) => { if (r && typeof r.enabled === "boolean") replayBox.checked = r.enabled; };
+  replayBox.addEventListener("change", async () => {
+    const r = await bc.call("everest_max.set_replay_effect", { enabled: replayBox.checked });
+    if (!scope.alive) return;
+    if (!r.ok) { toast(t("ui_error", { err: r.error }), "err"); replayBox.checked = !replayBox.checked; return; }
+    paintReplay(r);
+  });
+  scope.on("everest_max.replay_effect", (_t, p) => paintReplay(p));
+  bc.call("everest_max.replay_effect").then((r) => { if (scope.alive && r.ok) paintReplay(r); });
+  const replayPanel = h("div", { class: "panel" }, panelHead(t("em_set_replay"), t("em_set_replay_help")),
+    h("div", { class: "checks" }, h("label", { class: "check" }, replayBox, h("span", null, t("em_replay_on")))));
+
   // ── our own extras ───────────────────────────────────────────────────────
   const sync = h("button", { class: "btn", type: "button", id: "set-sync", onclick: async () => {
     const r = await cmd("sync_time");
@@ -139,7 +153,7 @@ export async function mount(el) {
   fr.col.append(extras);
   fr.main.append(sb.el, h("div", { class: "cols2" },
     h("div", { class: "stack" }, gamePanel, modulesPanel(scope)),
-    h("div", { class: "stack" }, ledPanel, keyboardLayoutPanel("everest_max", scope))),
+    h("div", { class: "stack" }, ledPanel, replayPanel, keyboardLayoutPanel("everest_max", scope))),
   bottomButtons({ manualsLabel: t("em_manuals_btn"), resetMessage: t("em_reset_all_msg"), onReset: resetAll }));
   if (sb.tracker.st.present !== false) readVersions();     // no keyboard, nothing to ask
 }

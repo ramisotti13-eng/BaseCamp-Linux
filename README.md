@@ -513,7 +513,7 @@ The keyboard is drawn from its layout data (ten layouts, detected from your desk
   <img src="docs/4.0/everest-max-rgb.png" alt="Everest Max: RGB effects" width="900"/>
 </p>
 
-Effects: Static, Colour wave, Tornado, Breathing, Reactive, Matrix, Yeti, Custom and Off, with speed, brightness, colours and direction. The picture shows the effect live. Settings save by themselves.
+Effects: Static, Colour wave, Tornado, Breathing, Reactive, Matrix, Yeti, Custom and Off, with speed, brightness, colours and direction. The picture shows the effect live. Settings save by themselves. Only Custom is saved in the keyboard; it forgets an effect when it loses power, so the last effect is sent again when the app starts and whenever the keyboard is plugged in (Settings > Lighting at start, on by default).
 
 **Custom (per-key colours)** works like Individuell in Base Camp. The panel is a brush with an effect, colours, speed and direction. Click a key to paint it, drag a frame to paint every key in it, Ctrl-click to add to the selection. Single keys can run an effect of their own while the rest stay static. Changes are shown on the keyboard about 300 ms after the last one and saved into it after ten seconds without a change (or when you leave the page). The ring around the keyboard can be painted too, but not while the brush is an effect.
 
@@ -553,7 +553,7 @@ Click a key in the picture and give it a function. Every key of the main board, 
 
 - **Macro** holds the macro library inside the keyboard's frame.
 - **Profile:** up to five software profiles with their own lighting, bindings, D-key pictures and dial settings. The keyboard's own profile slots are never used.
-- **Settings:** firmware versions (read only, the app does not flash), time sync, game mode keys of the keyboard, indicator LEDs, keyboard layout, numpad and dock modules, factory reset (it asks first).
+- **Settings:** firmware versions (read only, the app does not flash), time sync, game mode keys of the keyboard, indicator LEDs, lighting at start, keyboard layout, numpad and dock modules, factory reset (it asks first).
 
 ---
 
