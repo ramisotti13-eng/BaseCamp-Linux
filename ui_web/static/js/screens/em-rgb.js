@@ -76,7 +76,8 @@ export async function mount(el) {
       rows.append(h("div", { class: "row" + (f.id === S.d.family ? " on" : "") },
         h("button", { class: "pick", type: "button", "data-f": f.id, "aria-pressed": f.id === S.d.family ? "true" : "false", onclick: () => chooseFamily(f.id) },
           h("div", { class: "tile rgbfx", "aria-hidden": "true" }, icon(f.icon)),
-          h("div", { class: "txt" }, h("div", { class: "nm h" }, t("em_fx_" + f.id))))));
+          h("div", { class: "txt" }, h("div", { class: "nm h" }, t("em_fx_" + f.id)),
+            f.custom ? h("div", { class: "sub" }, t("em_rgb_flash_note")) : null))));
     }
     col.append(rows);
     if (keep) { const b = col.querySelector(`[data-f="${keep}"]`); if (b) b.focus(); }
